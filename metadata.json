@@ -1,0 +1,6 @@
+{
+  "name": "Achaari Brothers",
+  "description": "Premium E-Commerce App for Handmade Indian Pickles and Pure Desi Ghee",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
