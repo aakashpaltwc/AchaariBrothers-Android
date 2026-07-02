@@ -14,6 +14,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.Opacity
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,6 +54,15 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import coil.compose.AsyncImage
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Image
+
+
 
 /**
  * 1. Brand Color Palette (Theme-Aware Color System)
@@ -746,6 +759,136 @@ fun AchaariChoiceChip(
 }
 
 /**
+ * Reusable, high-end category chip featuring beautiful transition animations,
+ * high-contrast selection colors, adaptive category icons, and local counts.
+ * Complies with Section 8 of Design_System.md.
+ */
+@Composable
+fun AchaariCategoryChip(
+    category: String,
+    isSelected: Boolean,
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "category_chip"
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (isSelected) 1.05f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+        label = "chipScale"
+    )
+
+    val backgroundColor by animateColorAsState(
+        targetValue = if (isSelected) Color(0xFFBD4B2A) else Color(0xFFFFFDF9),
+        animationSpec = tween(durationMillis = 300),
+        label = "chipBg"
+    )
+
+    val contentColor by animateColorAsState(
+        targetValue = if (isSelected) Color.White else Color(0xFF5D4037),
+        animationSpec = tween(durationMillis = 300),
+        label = "chipText"
+    )
+
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) Color(0xFFBD4B2A) else Color(0xFFE0D9D0),
+        animationSpec = tween(durationMillis = 300),
+        label = "chipBorder"
+    )
+
+    Surface(
+        modifier = modifier
+            .scale(scale)
+            .heightIn(min = 48.dp) // Accessibility-compliant 48dp touch target height
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick)
+            .testTag("${testTag}_${category.lowercase()}"),
+        shape = RoundedCornerShape(24.dp),
+        color = backgroundColor,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = if (isSelected) 4.dp else 1.dp,
+        shadowElevation = if (isSelected) 2.dp else 0.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            // Category Icon/Drawing
+            Box(
+                modifier = Modifier.size(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                when (category) {
+                    "All" -> Icon(
+                        imageVector = Icons.Default.Category,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = contentColor
+                    )
+                    "Pickles" -> PickleJarDrawing(
+                        modifier = Modifier.size(22.dp),
+                        accentColor = if (isSelected) Color(0xFFFFD54F) else Color(0xFFBD4B2A)
+                    )
+                    "Ghee" -> GheePotDrawing(
+                        modifier = Modifier.size(22.dp)
+                    )
+                    "Jaggery" -> Icon(
+                        imageVector = Icons.Default.Eco,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (isSelected) Color(0xFFFFD54F) else Color(0xFFE65100)
+                    )
+                    "Vinegar" -> Icon(
+                        imageVector = Icons.Default.Opacity,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (isSelected) Color(0xFFFFD54F) else Color(0xFF00796B)
+                    )
+                    else -> Icon(
+                        imageVector = Icons.Default.ShoppingBag,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = contentColor
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            // Category Text
+            Text(
+                text = category,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = contentColor
+            )
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // Count Badge
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) Color.White.copy(alpha = 0.25f) 
+                        else Color(0xFFBD4B2A).copy(alpha = 0.08f)
+                    )
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = count.toString(),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isSelected) Color.White else Color(0xFFBD4B2A)
+                )
+            }
+        }
+    }
+}
+
+/**
  * 10. Tags & Badges
  * Adheres strictly to section 8.2 of Design_System.md.
  */
@@ -1007,6 +1150,7 @@ fun AchaariSearchBar(
     onRecentSearchSelect: (String) -> Unit = {},
     onClearRecentSearches: (() -> Unit)? = null,
     onVoiceSearchClick: (() -> Unit)? = null,
+    onFocusChanged: (Boolean) -> Unit = {},
     testTag: String = "search_bar"
 ) {
     val focusManager = LocalFocusManager.current
@@ -1044,7 +1188,10 @@ fun AchaariSearchBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .onFocusChanged { isFocused = it.isFocused }
+                .onFocusChanged { 
+                    isFocused = it.isFocused
+                    onFocusChanged(it.isFocused)
+                }
                 .testTag(testTag),
             placeholder = { 
                 Text(
@@ -1661,3 +1808,276 @@ fun AchaariSnackbar(
         }
     }
 }
+
+/**
+ * Reusable data structure for promotional campaigns
+ */
+data class AchaariPromoCampaign(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val tag: String = "SPECIAL OFFER",
+    val ctaText: String = "Shop Now",
+    val primaryColor: Color = Color(0xFFBD4B2A),
+    val imageUrl: String? = null,
+    val imageResId: Int? = null,
+    val drawingType: String? = null, // "pickle", "ghee", "mango_jar"
+    val code: String? = null,
+    val onClick: () -> Unit
+)
+
+/**
+ * Highly polished, reusable promotional campaign banner with auto-sliding,
+ * manual swiping, smooth page transition indicator, gradient overlay, CTA action, and image loading.
+ */
+@Composable
+fun AchaariPromoBannerPager(
+    campaigns: List<AchaariPromoCampaign>,
+    modifier: Modifier = Modifier,
+    autoScrollDelayMs: Long = 4000L,
+    height: Dp = 168.dp
+) {
+    if (campaigns.isEmpty()) return
+
+    val pagerState = rememberPagerState(pageCount = { campaigns.size })
+    val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
+
+    // Auto sliding coroutine
+    LaunchedEffect(isDragged, campaigns) {
+        if (!isDragged) {
+            while (true) {
+                kotlinx.coroutines.delay(autoScrollDelayMs)
+                if (campaigns.size > 1) {
+                    val nextPage = (pagerState.currentPage + 1) % campaigns.size
+                    pagerState.animateScrollToPage(nextPage)
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(height),
+            shape = AchaariShapes.Large,
+            elevation = CardDefaults.cardElevation(defaultElevation = AchaariElevation.Level2)
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val campaign = campaigns[page]
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    campaign.primaryColor,
+                                    campaign.primaryColor.copy(alpha = 0.85f),
+                                    Color(0xFF3E2723)
+                                )
+                            )
+                        )
+                        .clickable { campaign.onClick() }
+                ) {
+                    // Image or Custom Drawing Background
+                    if (!campaign.imageUrl.isNullOrEmpty()) {
+                        AsyncImage(
+                            model = campaign.imageUrl,
+                            contentDescription = campaign.title,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(140.dp)
+                                .align(Alignment.CenterEnd)
+                                .alpha(0.35f),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else if (campaign.imageResId != null) {
+                        Image(
+                            painter = androidx.compose.ui.res.painterResource(id = campaign.imageResId),
+                            contentDescription = campaign.title,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(140.dp)
+                                .align(Alignment.CenterEnd)
+                                .alpha(0.35f),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else if (!campaign.drawingType.isNullOrEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(120.dp)
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when (campaign.drawingType) {
+                                "pickle" -> PickleJarDrawing(modifier = Modifier.size(90.dp), accentColor = Color(0xFFFFD54F))
+                                "ghee" -> GheePotDrawing(modifier = Modifier.size(90.dp))
+                                "mango_jar" -> MangoPickle900gJarDrawing(modifier = Modifier.size(95.dp))
+                                else -> PickleJarDrawing(modifier = Modifier.size(90.dp))
+                            }
+                        }
+                    }
+
+                    // Elegant gradient scrim overlay to guarantee text readability
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        campaign.primaryColor,
+                                        campaign.primaryColor.copy(alpha = 0.9f),
+                                        Color.Transparent
+                                    ),
+                                    startX = 0f,
+                                    endX = 400f
+                                )
+                            )
+                    )
+
+                    // Text Details + CTA button layout
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1.3f),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            // Badge Tag
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFFFFD54F))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = campaign.tag.uppercase(),
+                                    color = Color(0xFF3E2723),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    letterSpacing = 0.5.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            // Title
+                            Text(
+                                text = campaign.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                fontFamily = FontFamily.Serif,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            // Subtitle
+                            Text(
+                                text = campaign.subtitle,
+                                color = Color(0xFFFFE0B2),
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            
+                            if (!campaign.code.isNullOrEmpty()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Code: ${campaign.code}",
+                                    color = Color(0xFFFFD54F),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        // CTA Button Column
+                        Column(
+                            modifier = Modifier
+                                .weight(0.7f)
+                                .fillMaxHeight(),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.Bottom
+                        ) {
+                            Button(
+                                onClick = { campaign.onClick() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFFFD54F),
+                                    contentColor = Color(0xFF3E2723)
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .testTag("promo_cta_${campaign.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = campaign.ctaText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowForward,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Indicator Dots (Page Indicator)
+        if (campaigns.size > 1) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                campaigns.forEachIndexed { index, _ ->
+                    val isSelected = index == pagerState.currentPage
+                    val width by animateDpAsState(
+                        targetValue = if (isSelected) 16.dp else 6.dp,
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                        label = "dotWidth"
+                    )
+                    val alpha by animateFloatAsState(
+                        targetValue = if (isSelected) 1.0f else 0.4f,
+                        animationSpec = tween(150),
+                        label = "dotAlpha"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = width, height = 6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                color = Color(0xFFBD4B2A).copy(alpha = alpha)
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+

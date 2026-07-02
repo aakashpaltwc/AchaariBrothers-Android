@@ -4,6 +4,7 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -20,11 +21,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -42,7 +60,12 @@ import com.example.data.Product
 import com.example.data.ProductCatalog
 import com.example.ui.AchaariViewModel
 import com.example.ui.CartItemWithDetails
+import kotlinx.coroutines.launch
 import com.example.ui.components.*
+import coil.compose.AsyncImage
+import androidx.compose.ui.graphics.StrokeCap
+import com.example.data.CustomerReview
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -169,7 +192,11 @@ fun AchaariAppContent(
                 ProductDetailOverlay(
                     product = product,
                     viewModel = viewModel,
-                    onDismiss = { viewModel.selectProduct(null) }
+                    onDismiss = { viewModel.selectProduct(null) },
+                    onBuyNowClick = {
+                        viewModel.selectProduct(null)
+                        currentTab = AchaariTab.CART
+                    }
                 )
             }
 
@@ -251,6 +278,8 @@ fun ShopTabContent(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedCategory by viewModel.selectedCategory.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
+    val cartSubtotal by viewModel.subtotal.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
 
     val filteredProducts = remember(searchQuery, selectedCategory) {
         ProductCatalog.products.filter { product ->
@@ -261,112 +290,1111 @@ fun ShopTabContent(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Banner Slider / Promo Header
-        PromoBanner()
+    // Recent Searches State for SearchBar Component
+    var recentSearches by remember { 
+        mutableStateOf(listOf("Mango Pickle", "Bilona Ghee", "Sirka", "Jamun sirka", "Jaggery")) 
+    }
 
-        // Search Bar
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { viewModel.updateSearchQuery(it) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            placeholder = { Text("Search delicious pickles & pure ghee...", color = Color.Gray, fontSize = 14.sp) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFFBD4B2A)) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "Clear search", tint = Color.Gray)
+    var isSearchActive by remember { mutableStateOf(false) }
+    var isVoiceSearchActive by remember { mutableStateOf(false) }
+
+    val trendingSearches = remember {
+        listOf("Sirka Jamun", "Organic Bilona Ghee", "Stuffed Red Chilli", "Garlic Immunity", "Masala Jaggery")
+    }
+
+    val popularKeywords = remember {
+        listOf("Mango", "Ghee", "Jaggery", "Vinegar", "Chilli", "Lemon", "Garlic", "Aonla")
+    }
+
+    // Calculate real-time search suggestions based on the catalog
+    val searchSuggestions = remember(searchQuery) {
+        if (searchQuery.trim().length < 2) {
+            emptyList()
+        } else {
+            ProductCatalog.products.filter { product ->
+                product.name.contains(searchQuery, ignoreCase = true) ||
+                product.category.contains(searchQuery, ignoreCase = true) ||
+                product.description.contains(searchQuery, ignoreCase = true)
+            }.map { product ->
+                val name = product.name
+                if (name.contains("(")) name.substringBefore("(").trim() else name
+            }.distinct().take(5)
+        }
+    }
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // Voice Search Placeholder Dialog (styled beautifully with Achaari's brand identity)
+    if (isVoiceSearchActive) {
+        Dialog(
+            onDismissRequest = { isVoiceSearchActive = false }
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color(0xFFFFFDF9)
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "VOICE SEARCH",
+                            style = AchaariTypography.metadata,
+                            color = Color(0xFF8B1E04),
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        IconButton(
+                            onClick = { isVoiceSearchActive = false },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = Color(0xFF5D4037)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    // Pulse animation variables
+                    val infiniteTransition = rememberInfiniteTransition(label = "voicePulse")
+                    val pulseScale by infiniteTransition.animateFloat(
+                        initialValue = 1.0f,
+                        targetValue = 1.4f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(1200, easing = LinearEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "pulseScale"
+                    )
+                    val pulseAlpha by infiniteTransition.animateFloat(
+                        initialValue = 0.6f,
+                        targetValue = 0.0f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(1200, easing = LinearEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "pulseAlpha"
+                    )
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(100.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(70.dp)
+                                .scale(pulseScale)
+                                .alpha(pulseAlpha)
+                                .background(Color(0xFFBD4B2A).copy(alpha = 0.4f), CircleShape)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(70.dp)
+                                .background(Color(0xFFBD4B2A).copy(alpha = 0.15f), CircleShape)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .background(Color(0xFFBD4B2A), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Listening icon",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text(
+                        text = "Listening...",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF5D4037)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Try speaking a product name clearly",
+                        fontSize = 13.sp,
+                        color = Color.Gray,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Divider(color = Color(0xFFE0D9D0), thickness = 1.dp)
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text(
+                        text = "SIMULATE VOICE MATCH",
+                        style = AchaariTypography.metadata,
+                        color = Color(0xFF5D4037),
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.Start)
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Mango Pickle", "Bilona Ghee", "Chilli Pickle").forEach { voiceTerm ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0xFFFFD54F).copy(alpha = 0.15f))
+                                    .border(1.dp, Color(0xFFFFD54F), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        viewModel.updateSearchQuery(voiceTerm)
+                                        isVoiceSearchActive = false
+                                        isSearchActive = false
+                                        if (!recentSearches.contains(voiceTerm)) {
+                                            recentSearches = (listOf(voiceTerm) + recentSearches).take(5)
+                                        }
+                                        android.widget.Toast.makeText(context, "Voice input: '$voiceTerm'", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Say \"$voiceTerm\"",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF8B1E04)
+                                )
+                            }
+                        }
                     }
                 }
-            },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Color(0xFFBD4B2A),
-                unfocusedBorderColor = Color(0xFFE0D9D0),
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White
-            ),
-            shape = RoundedCornerShape(12.dp),
-            singleLine = true
-        )
+            }
+        }
+    }
 
-        // Categories Row
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFFFFDF9)) // Premium authentic cream background
+    ) {
+        // Sticky Top Header Section: Search and Categories
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFFFFFDF9))
+                .padding(bottom = 4.dp)
+        ) {
+            // Achaari Premium Header Logo
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AchaariLogo(modifier = Modifier.size(36.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Achaari Brothers",
+                        style = AchaariTypography.brandTitle.copy(fontSize = 22.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF8B1E04)
+                    )
+                }
+                
+                // Traditional premium badge
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFFFD54F).copy(alpha = 0.2f))
+                        .border(1.dp, Color(0xFFFFD54F), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Vedic Recipes",
+                        style = AchaariTypography.metadata,
+                        color = Color(0xFF5D4037),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Upgraded premium AchaariSearchBar
+            AchaariSearchBar(
+                query = searchQuery,
+                onQueryChange = { viewModel.updateSearchQuery(it) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                placeholder = "Search pickles, bilona ghee, sirka...",
+                onClear = { 
+                    viewModel.updateSearchQuery("") 
+                    isSearchActive = false
+                },
+                recentSearches = recentSearches,
+                onRecentSearchSelect = { term -> 
+                    viewModel.updateSearchQuery(term)
+                    isSearchActive = false
+                    if (!recentSearches.contains(term)) {
+                        recentSearches = (listOf(term) + recentSearches).take(5)
+                    }
+                },
+                onClearRecentSearches = { recentSearches = emptyList() },
+                onVoiceSearchClick = {
+                    isVoiceSearchActive = true
+                },
+                onFocusChanged = { focused ->
+                    if (focused) {
+                        isSearchActive = true
+                    }
+                }
+            )
+
+            // Shop by Category Row (as horizontal LazyRow of AchaariCategoryChips)
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val categories = listOf("All", "Pickles", "Ghee", "Jaggery", "Vinegar")
+                items(categories) { category ->
+                    val isSelected = selectedCategory == category
+                    val count = if (category == "All") {
+                        ProductCatalog.products.size
+                    } else {
+                        ProductCatalog.products.count { it.category.equals(category, ignoreCase = true) }
+                    }
+                    AchaariCategoryChip(
+                        category = category,
+                        isSelected = isSelected,
+                        count = count,
+                        onClick = { viewModel.selectCategory(category) }
+                    )
+                }
+            }
+        }
+
+        // Main Content Area (displays Search Overlay OR Search Results OR Default Landing Page)
+        if (isSearchActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(Color(0xFFFFFDF9))
+            ) {
+                if (searchQuery.isEmpty()) {
+                    // --- SEARCH HELPER EXPERIENCE (Recent, Popular, Trending) ---
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(24.dp)
+                    ) {
+                        // 1. Recent Searches
+                        if (recentSearches.isNotEmpty()) {
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "RECENT SEARCHES",
+                                        style = AchaariTypography.metadata,
+                                        color = Color(0xFF5D4037),
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.sp
+                                    )
+                                    Text(
+                                        text = "Clear All",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFBD4B2A),
+                                        modifier = Modifier
+                                            .clickable { recentSearches = emptyList() }
+                                            .padding(4.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                recentSearches.take(5).forEach { search ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                viewModel.updateSearchQuery(search)
+                                                isSearchActive = false
+                                                if (!recentSearches.contains(search)) {
+                                                    recentSearches = (listOf(search) + recentSearches).take(5)
+                                                }
+                                            }
+                                            .padding(vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "History",
+                                            tint = Color.Gray,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = search,
+                                            fontSize = 14.sp,
+                                            color = Color(0xFF5D4037),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowForward,
+                                            contentDescription = "Search",
+                                            tint = Color.Gray.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Divider(color = Color(0xFFE0D9D0).copy(alpha = 0.5f), thickness = 1.dp)
+                                }
+                            }
+                        }
+
+                        // 2. Popular Searches (Keywords)
+                        Column {
+                            Text(
+                                text = "POPULAR SEARCHES",
+                                style = AchaariTypography.metadata,
+                                color = Color(0xFF5D4037),
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                popularKeywords.forEach { keyword ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(Color(0xFFBD4B2A).copy(alpha = 0.05f))
+                                            .border(1.dp, Color(0xFFBD4B2A).copy(alpha = 0.15f), RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                viewModel.updateSearchQuery(keyword)
+                                                isSearchActive = false
+                                                if (!recentSearches.contains(keyword)) {
+                                                    recentSearches = (listOf(keyword) + recentSearches).take(5)
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = keyword,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFBD4B2A)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Trending Searches
+                        Column {
+                            Text(
+                                text = "TRENDING NOW",
+                                style = AchaariTypography.metadata,
+                                color = Color(0xFF5D4037),
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            trendingSearches.forEachIndexed { index, trend ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.updateSearchQuery(trend)
+                                            isSearchActive = false
+                                            if (!recentSearches.contains(trend)) {
+                                                recentSearches = (listOf(trend) + recentSearches).take(5)
+                                            }
+                                        }
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${index + 1}",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFBD4B2A),
+                                        modifier = Modifier.width(24.dp)
+                                    )
+                                    Text(
+                                        text = trend,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF5D4037),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFFFFD54F).copy(alpha = 0.3f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "HOT",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF8B1E04)
+                                        )
+                                    }
+                                }
+                                Divider(color = Color(0xFFE0D9D0).copy(alpha = 0.5f), thickness = 1.dp)
+                            }
+                        }
+                    }
+                } else {
+                    // --- REAL-TIME SEARCH SUGGESTIONS ---
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    ) {
+                        Text(
+                            text = "SEARCH SUGGESTIONS",
+                            style = AchaariTypography.metadata,
+                            color = Color(0xFF5D4037),
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        if (searchSuggestions.isEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        isSearchActive = false
+                                        if (!recentSearches.contains(searchQuery)) {
+                                            recentSearches = (listOf(searchQuery) + recentSearches).take(5)
+                                        }
+                                    }
+                                    .padding(vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Search",
+                                    tint = Color.Gray,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "Search for \"$searchQuery\"",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFFBD4B2A)
+                                )
+                            }
+                        } else {
+                            searchSuggestions.forEach { suggestion ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.updateSearchQuery(suggestion)
+                                            isSearchActive = false
+                                            if (!recentSearches.contains(suggestion)) {
+                                                recentSearches = (listOf(suggestion) + recentSearches).take(5)
+                                            }
+                                        }
+                                        .padding(vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Suggestion",
+                                        tint = Color.Gray,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = suggestion,
+                                        fontSize = 14.sp,
+                                        color = Color(0xFF5D4037),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowForward,
+                                        contentDescription = "Apply suggestion",
+                                        tint = Color.Gray.copy(alpha = 0.5f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Divider(color = Color(0xFFE0D9D0).copy(alpha = 0.5f), thickness = 1.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (searchQuery.isNotEmpty() || selectedCategory != "All") {
+            // --- SEARCH RESULTS OR EMPTY SEARCH STATE ---
+            if (filteredProducts.isEmpty()) {
+                // PREMIUM CUSTOM EMPTY SEARCH STATE
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFFFFFDF9))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(140.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(120.dp)
+                                .background(Color(0xFFFFD54F).copy(alpha = 0.15f), CircleShape)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(80.dp)
+                                .background(Color(0xFFBD4B2A).copy(alpha = 0.1f), CircleShape)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Empty Search icon",
+                            tint = Color(0xFFBD4B2A),
+                            modifier = Modifier.size(48.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Text(
+                        text = "No Spiced Treasures Found",
+                        style = AchaariTypography.brandTitle.copy(fontSize = 20.sp),
+                        color = Color(0xFF8B1E04),
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "We couldn't find any traditional recipes matching '$searchQuery'. Try checking spelling or explore our popular items below!",
+                        fontSize = 14.sp,
+                        color = Color(0xFF5D4037).copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Button(
+                        onClick = { 
+                            viewModel.updateSearchQuery("") 
+                            viewModel.selectCategory("All")
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFBD4B2A)
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.testTag("clear_search_empty_state_button")
+                    ) {
+                        Text(
+                            text = "Clear All Filters",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(32.dp))
+                    Divider(color = Color(0xFFE0D9D0), thickness = 1.dp)
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text(
+                        text = "TRY THESE POPULAR RECIPES",
+                        style = AchaariTypography.metadata,
+                        color = Color(0xFF5D4037),
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.align(Alignment.Start)
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Mango", "Lemon", "Garlic", "Ghee", "Vinegar").forEach { recKeyword ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White)
+                                    .border(1.dp, Color(0xFFE0D9D0), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        viewModel.updateSearchQuery(recKeyword)
+                                        viewModel.selectCategory("All")
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = recKeyword,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF5D4037)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(filteredProducts) { product ->
+                        val isFav = favorites.any { it.id == product.id }
+                        ProductCard(
+                            product = product,
+                            isFavorite = isFav,
+                            onProductClick = { onProductClick(product) },
+                            onFavoriteToggle = { viewModel.toggleFavorite(product) },
+                            onAddToCartDirect = { 
+                                viewModel.addToCart(product, 1, product.weightOptions.first())
+                                android.widget.Toast.makeText(context, "${product.name} added to cart!", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                }
+            }
+        } else {
+            // Default Premium 15-Section Landing Page Experience!
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(Color(0xFFFFFDF9)),
+                contentPadding = PaddingValues(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                
+                // 1. Hero Promotional Banner
+                item {
+                    HeroPromotionalBanner { cat -> viewModel.selectCategory(cat) }
+                }
+
+                // 2. Shop by Category Section (Horizontal circular category cards)
+                item {
+                    ShopByCategorySection { cat -> viewModel.selectCategory(cat) }
+                }
+
+                // 3. Best Sellers Row
+                item {
+                    val bestSellers = remember {
+                        ProductCatalog.products.filter { it.rating >= 4.9 && it.reviewsCount >= 1000 }
+                    }
+                    ProductCarouselSection(
+                        title = "Best Sellers",
+                        subtitle = "Most Loved by Indian Households",
+                        icon = Icons.Default.Star,
+                        products = bestSellers,
+                        favorites = favorites,
+                        viewModel = viewModel,
+                        onProductClick = onProductClick
+                    )
+                }
+
+                // 4. New Arrivals Row
+                item {
+                    val newArrivals = remember {
+                        listOfNotNull(
+                            ProductCatalog.getProductById("p_jaggery_masala"),
+                            ProductCatalog.getProductById("p_green_chilli"),
+                            ProductCatalog.getProductById("p_vinegar_jamun")
+                        )
+                    }
+                    ProductCarouselSection(
+                        title = "New Arrivals",
+                        subtitle = "Freshly Aged Traditional Batches",
+                        icon = Icons.Default.Add,
+                        products = newArrivals,
+                        favorites = favorites,
+                        viewModel = viewModel,
+                        onProductClick = onProductClick
+                    )
+                }
+
+                // 5. Traditional Favorites Row
+                item {
+                    val traditionalFavorites = remember {
+                        listOfNotNull(
+                            ProductCatalog.getProductById("p_mango"),
+                            ProductCatalog.getProductById("p_lemon"),
+                            ProductCatalog.getProductById("p_mix_veg")
+                        )
+                    }
+                    ProductCarouselSection(
+                        title = "Traditional Favorites",
+                        subtitle = "Generations of Uncompromising Taste",
+                        icon = Icons.Default.Favorite,
+                        products = traditionalFavorites,
+                        favorites = favorites,
+                        viewModel = viewModel,
+                        onProductClick = onProductClick
+                    )
+                }
+
+                // 6. Combo Packs Section
+                item {
+                    ComboPacksSection(viewModel)
+                }
+
+                // 7. Seasonal Specials Row
+                item {
+                    val seasonalSpecials = remember {
+                        listOfNotNull(
+                            ProductCatalog.getProductById("p_carrot"),
+                            ProductCatalog.getProductById("p_redish"),
+                            ProductCatalog.getProductById("p_karela")
+                        )
+                    }
+                    ProductCarouselSection(
+                        title = "Seasonal Specials",
+                        subtitle = "Fresh Crops Cured in Sunlight",
+                        icon = Icons.Default.Category,
+                        products = seasonalSpecials,
+                        favorites = favorites,
+                        viewModel = viewModel,
+                        onProductClick = onProductClick
+                    )
+                }
+
+                // 8. Pure Ghee Collection Row (Mustard-Gold Theme)
+                item {
+                    PureGheeCollectionSection(
+                        favorites = favorites,
+                        viewModel = viewModel,
+                        onProductClick = onProductClick
+                    )
+                }
+
+                // 9. Handmade Promise Section
+                item {
+                    HandmadePromiseSection()
+                }
+
+                // 10. Customer Reviews Preview Carousel
+                item {
+                    CustomerReviewsPreviewSection()
+                }
+
+                // 11. Recently Viewed Section
+                item {
+                    val recentlyViewed = remember {
+                        listOfNotNull(
+                            ProductCatalog.getProductById("p_garlic"),
+                            ProductCatalog.getProductById("p_karela"),
+                            ProductCatalog.getProductById("p_jaggery_masala")
+                        )
+                    }
+                    ProductCarouselSection(
+                        title = "Recently Viewed",
+                        subtitle = "Pick up where you left off",
+                        icon = Icons.Default.Receipt,
+                        products = recentlyViewed,
+                        favorites = favorites,
+                        viewModel = viewModel,
+                        onProductClick = onProductClick
+                    )
+                }
+
+                // 12. Recommended For You Row
+                item {
+                    val recommended = remember {
+                        listOfNotNull(
+                            ProductCatalog.getProductById("p_red_chilli"),
+                            ProductCatalog.getProductById("p_gaon_ghee"),
+                            ProductCatalog.getProductById("p_vinegar_jamun")
+                        )
+                    }
+                    ProductCarouselSection(
+                        title = "Recommended For You",
+                        subtitle = "Handpicked Based on Your Taste",
+                        icon = Icons.Default.Favorite,
+                        products = recommended,
+                        favorites = favorites,
+                        viewModel = viewModel,
+                        onProductClick = onProductClick
+                    )
+                }
+
+                // 13. Why Choose Achaari Brothers Section
+                item {
+                    WhyChooseAchaariSection()
+                }
+
+                // 14. Free Shipping Banner (Interactive & Dynamic!)
+                item {
+                    FreeShippingBannerSection(cartSubtotal)
+                }
+
+                // 15. Newsletter & Community CTA Section
+                item {
+                    NewsletterCommunityCTASection()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HeroPromotionalBanner(
+    onCategorySelect: (String) -> Unit = {}
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val campaigns = remember {
+        listOf(
+            AchaariPromoCampaign(
+                id = "monsoon_fest",
+                tag = "SPECIAL FESTIVAL OFFER",
+                title = "Monsoon Pickle Fest",
+                subtitle = "Aged Under the Sun - Raw Ramkela Mangoes. Use code ACHAARI10 to get 10% Off!",
+                code = "ACHAARI10",
+                ctaText = "Shop Pickles",
+                primaryColor = Color(0xFF8B1E04),
+                drawingType = "pickle",
+                onClick = {
+                    onCategorySelect("Pickles")
+                    android.widget.Toast.makeText(context, "Welcome to Monsoon Pickle Fest! Coupon ACHAARI10 copied.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            ),
+            AchaariPromoCampaign(
+                id = "vedic_ghee",
+                tag = "PREMIUM VEDIC GHEE",
+                title = "Pure Vedic Bilona Ghee",
+                subtitle = "Slow firewood-clarified butter from cow curd. Free Delivery on orders above ₹500!",
+                ctaText = "Shop Ghee",
+                primaryColor = Color(0xFF8C6D15),
+                drawingType = "ghee",
+                onClick = {
+                    onCategorySelect("Ghee")
+                    android.widget.Toast.makeText(context, "Pure Handcrafted Vedic Bilona Ghee. Free Delivery activated!", android.widget.Toast.LENGTH_LONG).show()
+                }
+            ),
+            AchaariPromoCampaign(
+                id = "stuffed_chilli",
+                tag = "ROYAL BANARASI",
+                title = "Royal Banarasi Chilli",
+                subtitle = "Premium hot red chillies stuffed by hand. Traditional sun-cured savory bombs",
+                ctaText = "Shop Pickles",
+                primaryColor = Color(0xFFBD4B2A),
+                drawingType = "mango_jar",
+                onClick = {
+                    onCategorySelect("Pickles")
+                    android.widget.Toast.makeText(context, "Traditional Royal Banarasi Stuffed Chilli selected!", android.widget.Toast.LENGTH_LONG).show()
+                }
+            )
+        )
+    }
+
+    AchaariPromoBannerPager(
+        campaigns = campaigns,
+        modifier = Modifier
+            .padding(horizontal = 16.dp)
+    )
+}
+
+@Composable
+fun ShopByCategorySection(onCategorySelect: (String) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Shop by Category",
+                style = AchaariTypography.screenHeader.copy(fontSize = 18.sp),
+                color = Color(0xFF3E2723),
+                fontWeight = FontWeight.Bold
+            )
+        }
+        
+        Spacer(modifier = Modifier.height(12.dp))
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            listOf("All", "Pickles", "Ghee", "Jaggery", "Vinegar").forEach { category ->
-                val isSelected = selectedCategory == category
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { viewModel.selectCategory(category) },
-                    label = {
+            val categories = listOf(
+                Pair("Pickles", "Traditional Pickles"),
+                Pair("Ghee", "Vedic Desi Ghee"),
+                Pair("Jaggery", "Organic Sweeteners"),
+                Pair("Vinegar", "Natural Sirka")
+            )
+
+            categories.forEach { (cat, desc) ->
+                Card(
+                    modifier = Modifier
+                        .width(130.dp)
+                        .clickable { onCategorySelect(cat) },
+                    shape = AchaariShapes.Medium,
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, Color(0xFFE0D9D0).copy(alpha = 0.5f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(70.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFFF8E1)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (cat == "Pickles") {
+                                PickleJarDrawing(modifier = Modifier.size(45.dp), accentColor = Color(0xFFBD4B2A))
+                            } else if (cat == "Ghee") {
+                                GheePotDrawing(modifier = Modifier.size(45.dp))
+                            } else {
+                                // Draw basic jar
+                                AchaariJar(modifier = Modifier.size(45.dp))
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = category,
-                            fontSize = 13.sp,
+                            text = cat,
+                            style = AchaariTypography.componentHeading.copy(fontSize = 14.sp),
+                            color = Color(0xFF3E2723),
                             fontWeight = FontWeight.Bold,
-                            color = if (isSelected) Color.White else Color(0xFF5D4037)
+                            textAlign = TextAlign.Center
                         )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Color(0xFFBD4B2A),
-                        containerColor = Color(0xFFFFFDF9)
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = isSelected,
-                        borderColor = Color(0xFFE0D9D0),
-                        selectedBorderColor = Color(0xFFBD4B2A)
-                    ),
-                    shape = RoundedCornerShape(20.dp)
+                        Text(
+                            text = desc,
+                            style = AchaariTypography.metadata,
+                            color = Color.Gray,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ProductCarouselSection(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    products: List<Product>,
+    favorites: List<Product>,
+    viewModel: AchaariViewModel,
+    onProductClick: (Product) -> Unit
+) {
+    if (products.isEmpty()) return
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFBD4B2A).copy(alpha = 0.1f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color(0xFFBD4B2A),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = AchaariTypography.screenHeader.copy(fontSize = 18.sp),
+                    color = Color(0xFF3E2723),
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    style = AchaariTypography.metadata,
+                    color = Color.Gray
                 )
             }
         }
 
-        // Product Catalog Grid
-        if (filteredProducts.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "No products found",
-                        tint = Color.Gray,
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "No products found for '$searchQuery'",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.Gray
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                items(filteredProducts) { product ->
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(products) { product ->
+                Box(modifier = Modifier.width(180.dp)) {
                     val isFav = favorites.any { it.id == product.id }
                     ProductCard(
                         product = product,
                         isFavorite = isFav,
                         onProductClick = { onProductClick(product) },
                         onFavoriteToggle = { viewModel.toggleFavorite(product) },
-                        onAddToCartDirect = { viewModel.addToCart(product, 1, product.weightOptions.first()) }
+                        onAddToCartDirect = {
+                            viewModel.addToCart(product, 1, product.weightOptions.first())
+                            android.widget.Toast.makeText(context, "${product.name} added to cart!", android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     )
                 }
             }
@@ -375,64 +1403,814 @@ fun ShopTabContent(
 }
 
 @Composable
-fun PromoBanner() {
-    Card(
+fun ComboPacksSection(viewModel: AchaariViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFBD4B2A).copy(alpha = 0.1f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ShoppingCart,
+                    contentDescription = null,
+                    tint = Color(0xFFBD4B2A),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = "Achaari Combo Packs",
+                    style = AchaariTypography.screenHeader.copy(fontSize = 18.sp),
+                    color = Color(0xFF3E2723),
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Handpicked combinations at discounted prices",
+                    style = AchaariTypography.metadata,
+                    color = Color.Gray
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val combos = listOf(
+                Triple(
+                    "The Royal Pickle Trio",
+                    listOf("p_mango", "p_lemon", "p_garlic"),
+                    499.0 to 597.0
+                ),
+                Triple(
+                    "Vedic Health & Sweetness",
+                    listOf("p_gaon_ghee", "p_jaggery_organic"),
+                    449.0 to 548.0
+                ),
+                Triple(
+                    "Spicy Feast Trio",
+                    listOf("p_green_chilli", "p_red_chilli", "p_mix_veg"),
+                    499.0 to 597.0
+                )
+            )
+
+            items(combos) { (name, productIds, prices) ->
+                val (promoPrice, originalPrice) = prices
+                
+                Card(
+                    modifier = Modifier
+                        .width(280.dp)
+                        .border(1.dp, Color(0xFFE0D9D0).copy(alpha = 0.7f), AchaariShapes.Medium),
+                    shape = AchaariShapes.Medium,
+                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    ) {
+                        // Badge
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFFBD4B2A))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "SAVE ${((originalPrice - promoPrice) / originalPrice * 100).toInt()}%",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            
+                            Row {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFFB300),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "4.9",
+                                    style = AchaariTypography.metadata,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF3E2723)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = name,
+                            style = AchaariTypography.componentHeading.copy(fontSize = 15.sp),
+                            color = Color(0xFF3E2723),
+                            fontWeight = FontWeight.Bold
+                        )
+                        
+                        Spacer(modifier = Modifier.height(6.dp))
+                        
+                        // Item list preview
+                        productIds.forEach { pid ->
+                            val product = ProductCatalog.getProductById(pid)
+                            if (product != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFFFB300))
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = product.name.substringBefore("(").trim(),
+                                        style = AchaariTypography.metadata,
+                                        color = Color.DarkGray,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Price and CTA
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "₹${promoPrice.toInt()}",
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF8B1E04)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "₹${originalPrice.toInt()}",
+                                        fontSize = 13.sp,
+                                        color = Color.Gray,
+                                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                                    )
+                                }
+                                Text(
+                                    text = "Free shipping",
+                                    style = AchaariTypography.metadata,
+                                    color = Color(0xFF4CAF50),
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    productIds.forEach { pid ->
+                                        val product = ProductCatalog.getProductById(pid)
+                                        if (product != null) {
+                                            viewModel.addToCart(product, 1, product.weightOptions.first())
+                                        }
+                                    }
+                                    android.widget.Toast.makeText(context, "Added entire combo to cart!", android.widget.Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBD4B2A)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Text("Add Combo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PureGheeCollectionSection(
+    favorites: List<Product>,
+    viewModel: AchaariViewModel,
+    onProductClick: (Product) -> Unit
+) {
+    val gheeProducts = remember {
+        ProductCatalog.products.filter { it.category == "Ghee" }
+    }
+    if (gheeProducts.isEmpty()) return
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp)
-            .height(110.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFBD4B2A))
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFFF9C4).copy(alpha = 0.3f), Color.Transparent)
+                )
+            )
+            .padding(vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color(0xFF8B1E04), Color(0xFFBD4B2A), Color(0xFFE65100))
-                    )
-                )
-                .padding(16.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFFFFD54F))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "100% NATURAL",
-                        color = Color(0xFF3E2723),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Aged Under the Sun",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    fontFamily = FontFamily.Serif
-                )
-                Text(
-                    text = "Free Shipping on Orders above ₹500",
-                    color = Color(0xFFFFCC80),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-            // Cute custom tiny drawing on banner
             Box(
                 modifier = Modifier
-                    .size(80.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
-                    .background(Color(0x22FFFFFF))
-                    .padding(8.dp)
+                    .background(Color(0xFFE65100).copy(alpha = 0.1f)),
+                contentAlignment = Alignment.Center
             ) {
-                PickleJarDrawing(modifier = Modifier.fillMaxSize(), accentColor = Color(0xFFFFD54F))
+                GheePotDrawing(modifier = Modifier.size(24.dp))
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = "Pure Desi Ghee Collection",
+                    style = AchaariTypography.screenHeader.copy(fontSize = 18.sp),
+                    color = Color(0xFF3E2723),
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Traditional Bilona Churned & Slowly Hand-Clarified",
+                    style = AchaariTypography.metadata,
+                    color = Color.Gray
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(gheeProducts) { product ->
+                Box(
+                    modifier = Modifier
+                        .width(190.dp)
+                        .background(Color(0xFFFFFDE7).copy(alpha = 0.4f), AchaariShapes.Medium)
+                ) {
+                    val isFav = favorites.any { it.id == product.id }
+                    ProductCard(
+                        product = product,
+                        isFavorite = isFav,
+                        onProductClick = { onProductClick(product) },
+                        onFavoriteToggle = { viewModel.toggleFavorite(product) },
+                        onAddToCartDirect = {
+                            viewModel.addToCart(product, 1, product.weightOptions.first())
+                            android.widget.Toast.makeText(context, "${product.name} added to cart!", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HandmadePromiseSection() {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        shape = AchaariShapes.Medium,
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0)),
+        border = BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.4f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFFB74D).copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = Color(0xFFE65100),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Our Handmade Promise",
+                    style = AchaariTypography.componentHeading.copy(fontSize = 15.sp),
+                    color = Color(0xFF5D4037),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val promises = listOf(
+                "Aged Under Warm Sun" to "Our pickles cure slowly for up to 45 days in traditional glass containers baked under direct sunlight.",
+                "Hand-Stuffed & Ground" to "Every Banarasi chilli is hollowed and filled individually by hand. Spices are coarsely hand-pounded.",
+                "Cold-Pressed Mustard Oil" to "No refined oils. We use cold-pressed oil that naturally acts as a heart-healthy preserver.",
+                "100% Chemical & Sulfur Free" to "No added vinegar or sulfur chemicals. Our sweetness is derived from raw, organic country jaggery."
+            )
+
+            promises.forEach { (title, desc) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = Color(0xFFFFB300),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .padding(top = 2.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = title,
+                            style = AchaariTypography.bodyPrimary.copy(fontSize = 13.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF3E2723)
+                        )
+                        Text(
+                            text = desc,
+                            style = AchaariTypography.metadata.copy(fontSize = 11.sp),
+                            color = Color.DarkGray
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CustomerReviewsPreviewSection() {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFBD4B2A).copy(alpha = 0.1f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Star,
+                    contentDescription = null,
+                    tint = Color(0xFFBD4B2A),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = "Achaari Family Testimonials",
+                    style = AchaariTypography.screenHeader.copy(fontSize = 18.sp),
+                    color = Color(0xFF3E2723),
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Hear from thousands of our verified buyers",
+                    style = AchaariTypography.metadata,
+                    color = Color.Gray
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val reviews = listOf(
+                Triple(
+                    "Rajesh Kumar",
+                    "The Mango Pickle took me straight back to my childhood courtyard! The mustard oil flavor is robust and authentic.",
+                    "Verified Buyer, Delhi"
+                ),
+                Triple(
+                    "Sunita Mishra",
+                    "The Gaon ka Ghee is absolutely grainy and possesses that lovely firewood-clarified aroma. Highly recommended!",
+                    "Verified Buyer, Mumbai"
+                ),
+                Triple(
+                    "Devendra Patil",
+                    "Unbelievable stuffed red chillies! Handcrafted perfection. Excellent balance of spices and tangy amchur.",
+                    "Verified Buyer, Pune"
+                )
+            )
+
+            items(reviews) { (name, text, badge) ->
+                Card(
+                    modifier = Modifier
+                        .width(260.dp)
+                        .height(130.dp),
+                    shape = AchaariShapes.Medium,
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, Color(0xFFE0D9D0).copy(alpha = 0.5f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = name,
+                                    style = AchaariTypography.componentHeading.copy(fontSize = 13.sp),
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF3E2723)
+                                )
+                                Row {
+                                    repeat(5) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFFB300),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "\"$text\"",
+                                style = AchaariTypography.metadata.copy(fontSize = 11.sp),
+                                color = Color.DarkGray,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color(0xFF388E3C),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = badge,
+                                style = AchaariTypography.metadata.copy(fontSize = 9.sp),
+                                color = Color(0xFF388E3C),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WhyChooseAchaariSection() {
+    AchaariTrustSection(modifier = Modifier.padding(horizontal = 16.dp))
+}
+
+@Composable
+fun AchaariTrustSection(
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+    ) {
+        // Section Header
+        Text(
+            text = "TRUST & PURITY ASSURANCE",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Black,
+            color = Color(0xFFBD4B2A),
+            letterSpacing = 1.2.sp,
+            modifier = Modifier.padding(bottom = 4.dp)
+        )
+        Text(
+            text = "The Achaari Promise",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF3E2723),
+            fontFamily = FontFamily.Serif,
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+
+        val trustItems = listOf(
+            TrustItem("100% Natural", "Cured purely under direct sunlight.", Icons.Default.Check, Color(0xFF2E7D32)),
+            TrustItem("Handmade", "Handcrafted in traditional small batches.", Icons.Default.Edit, Color(0xFFBD4B2A)),
+            TrustItem("No Artificial Preservatives", "Zero chemicals or synthetic acids added.", Icons.Default.Block, Color(0xFFC62828)),
+            TrustItem("Traditional Recipe", "Centuries-old authentic grandmother secrets.", Icons.Default.Home, Color(0xFF5D4037)),
+            TrustItem("Premium Ingredients", "Sourced directly from native origin crops.", Icons.Default.Star, Color(0xFFFFB300)),
+            TrustItem("Secure Packaging", "Hermetically sealed food-safe glass jars.", Icons.Default.Lock, Color(0xFF4A7C59)),
+            TrustItem("Fast Shipping", "Dispatched in 24 hours with care tracking.", Icons.Default.ArrowForward, Color(0xFFE65100)),
+            TrustItem("Return Policy", "Love the authentic taste or easy refund.", Icons.Default.Refresh, Color(0xFF00796B))
+        )
+
+        trustItems.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                pair.forEach { item ->
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .shadow(1.dp, RoundedCornerShape(12.dp)),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFFE5DDD3).copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(item.color.copy(alpha = 0.08f))
+                                    .border(BorderStroke(1.dp, item.color.copy(alpha = 0.2f)), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.title,
+                                    tint = item.color,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = item.title,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF3E2723)
+                                )
+                                Spacer(modifier = Modifier.height(1.dp))
+                                Text(
+                                    text = item.description,
+                                    fontSize = 9.sp,
+                                    color = Color.Gray,
+                                    lineHeight = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                if (pair.size < 2) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+data class TrustItem(
+    val title: String,
+    val description: String,
+    val icon: ImageVector,
+    val color: Color
+)
+
+@Composable
+fun FreeShippingBannerSection(subtotal: Double) {
+    val freeShippingLimit = 500.0
+    val progress = (subtotal / freeShippingLimit).coerceAtMost(1.0).toFloat()
+    val remainder = freeShippingLimit - subtotal
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        shape = AchaariShapes.Medium,
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDE7)),
+        border = BorderStroke(1.dp, Color(0xFFFFD54F).copy(alpha = 0.5f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ShoppingCart,
+                    contentDescription = null,
+                    tint = Color(0xFFE65100),
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (progress >= 1.0f) "🎉 Free Shipping Unlocked!" else "Free Shipping Progress",
+                    style = AchaariTypography.componentHeading.copy(fontSize = 15.sp),
+                    color = Color(0xFFE65100),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (progress >= 1.0f) {
+                Text(
+                    text = "Congratulations! You saved ₹49.0 on shipping fees.",
+                    style = AchaariTypography.bodyPrimary.copy(fontSize = 13.sp),
+                    color = Color(0xFF3E2723),
+                    textAlign = TextAlign.Center
+                )
+            } else {
+                Text(
+                    text = "Add only ₹${remainder.toInt()} more worth of pickles/ghee to qualify!",
+                    style = AchaariTypography.bodyPrimary.copy(fontSize = 13.sp),
+                    color = Color(0xFF3E2723),
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LinearProgressIndicator(
+                progress = progress,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape),
+                color = Color(0xFFFFB300),
+                trackColor = Color(0xFFFFE082).copy(alpha = 0.4f)
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(text = "₹0", style = AchaariTypography.metadata)
+                Text(text = "₹${subtotal.toInt()} (Current)", style = AchaariTypography.metadata, fontWeight = FontWeight.Bold)
+                Text(text = "₹500 (Free)", style = AchaariTypography.metadata)
+            }
+        }
+    }
+}
+
+@Composable
+fun NewsletterCommunityCTASection() {
+    var emailAddress by remember { mutableStateOf("") }
+    var isSubscribed by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        shape = AchaariShapes.Medium,
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF8B1E04))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Join the Achaari Family",
+                style = AchaariTypography.screenHeader.copy(fontSize = 20.sp),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Serif
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Subscribe to receive traditional recipes, pickling secrets, and early-access festive discounts.",
+                style = AchaariTypography.metadata.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                color = Color(0xFFFFCC80),
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (isSubscribed) {
+                Text(
+                    text = "🎉 Welcome to the family! Check your inbox for pickling secrets.",
+                    style = AchaariTypography.bodyPrimary.copy(fontSize = 13.sp),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            } else {
+                OutlinedTextField(
+                    value = emailAddress,
+                    onValueChange = { emailAddress = it },
+                    placeholder = { Text("Enter your email address...", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFFFFB300),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
+                        focusedContainerColor = Color(0x11FFFFFF),
+                        unfocusedContainerColor = Color(0x11FFFFFF),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = {
+                        if (emailAddress.isNotBlank() && emailAddress.contains("@")) {
+                            isLoading = true
+                            coroutineScope.launch {
+                                kotlinx.coroutines.delay(1200)
+                                isLoading = false
+                                isSubscribed = true
+                                android.widget.Toast.makeText(context, "Welcome to the family!", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            android.widget.Toast.makeText(context, "Please enter a valid email", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300)),
+                    enabled = !isLoading
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFF8B1E04), strokeWidth = 2.dp)
+                    } else {
+                        Text(
+                            text = "Subscribe to secrets",
+                            color = Color(0xFF3E2723),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
             }
         }
     }
@@ -684,13 +2462,706 @@ fun ProductCard(
     }
 }
 
+// --- PRODUCT GALLERY INTERACTIVE DRAWINGS & COMPONENTS ---
+
+enum class AchaariGallerySlideType {
+    MAIN_JAR,
+    INGREDIENTS_CLOSEUP,
+    SUN_CURED_STORY
+}
+
+data class AchaariGallerySlide(
+    val title: String,
+    val subtitle: String,
+    val type: AchaariGallerySlideType
+)
+
+@Composable
+fun IngredientsCloseupDrawing(
+    modifier: Modifier = Modifier,
+    category: String = "Pickles"
+) {
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val minDim = w.coerceAtMost(h)
+        val center = androidx.compose.ui.geometry.Offset(w / 2f, h / 2f)
+
+        // Draw wood container background / spice plate
+        drawCircle(
+            color = Color(0xFFEFE6DD),
+            radius = minDim * 0.44f,
+            center = center
+        )
+        drawCircle(
+            color = Color(0xFFD7CCC8),
+            radius = minDim * 0.44f,
+            center = center,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = minDim * 0.03f)
+        )
+
+        // Draw dividers inside plate (elegant lines)
+        val p = androidx.compose.ui.graphics.Path().apply {
+            moveTo(center.x - minDim * 0.4f, center.y)
+            lineTo(center.x + minDim * 0.4f, center.y)
+            moveTo(center.x, center.y - minDim * 0.4f)
+            lineTo(center.x, center.y + minDim * 0.4f)
+        }
+        drawPath(path = p, color = Color(0xFFBCAAA4).copy(alpha = 0.5f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f))
+
+        // Draw Spice piles in quadrants
+        // 1. Mustard Seeds (top left)
+        val topLeftCenter = androidx.compose.ui.geometry.Offset(center.x - minDim * 0.18f, center.y - minDim * 0.18f)
+        drawCircle(color = Color(0xFF3E2723).copy(alpha = 0.15f), radius = minDim * 0.14f, center = topLeftCenter)
+        // Draw little seed dots
+        val seedOffsets = listOf(
+            androidx.compose.ui.geometry.Offset(-15f, -10f), androidx.compose.ui.geometry.Offset(10f, 15f), androidx.compose.ui.geometry.Offset(-5f, 20f), androidx.compose.ui.geometry.Offset(20f, -15f),
+            androidx.compose.ui.geometry.Offset(-20f, -25f), androidx.compose.ui.geometry.Offset(5f, -5f), androidx.compose.ui.geometry.Offset(-25f, 5f), androidx.compose.ui.geometry.Offset(25f, 15f),
+            androidx.compose.ui.geometry.Offset(0f, -20f), androidx.compose.ui.geometry.Offset(-10f, 10f), androidx.compose.ui.geometry.Offset(15f, -10f), androidx.compose.ui.geometry.Offset(-12f, -15f)
+        )
+        seedOffsets.forEach { offset ->
+            drawCircle(
+                color = Color(0xFF1E100C),
+                radius = minDim * 0.015f,
+                center = topLeftCenter + (offset * (minDim / 200f))
+            )
+        }
+
+        // 2. Fennel/Cumin (top right)
+        val topRightCenter = androidx.compose.ui.geometry.Offset(center.x + minDim * 0.18f, center.y - minDim * 0.18f)
+        drawCircle(color = Color(0xFFD4E157).copy(alpha = 0.25f), radius = minDim * 0.14f, center = topRightCenter)
+        // Draw seed oval dashes
+        for (i in 0 until 12) {
+            val angle = i * 30f
+            val rad = Math.toRadians(angle.toDouble())
+            val px = topRightCenter.x + (Math.cos(rad) * minDim * 0.08f).toFloat()
+            val py = topRightCenter.y + (Math.sin(rad) * minDim * 0.08f).toFloat()
+            drawOval(
+                color = Color(0xFF827717),
+                topLeft = androidx.compose.ui.geometry.Offset(px - minDim * 0.01f, py - minDim * 0.02f),
+                size = androidx.compose.ui.geometry.Size(minDim * 0.02f, minDim * 0.04f)
+            )
+        }
+
+        // 3. Whole Red Chillies or Golden Ghee (bottom left)
+        val bottomLeftCenter = androidx.compose.ui.geometry.Offset(center.x - minDim * 0.18f, center.y + minDim * 0.18f)
+        if (category == "Ghee") {
+            // Vedic cow butter curd drawing
+            drawCircle(color = Color(0xFFFFD54F), radius = minDim * 0.14f, center = bottomLeftCenter)
+            drawCircle(color = Color(0xFFF57F17), radius = minDim * 0.14f, center = bottomLeftCenter, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f))
+        } else {
+            // Red Chilli drawing
+            drawCircle(color = Color(0xFFFFEBEE), radius = minDim * 0.14f, center = bottomLeftCenter)
+            val chilliPath = androidx.compose.ui.graphics.Path().apply {
+                moveTo(bottomLeftCenter.x - minDim * 0.1f, bottomLeftCenter.y + minDim * 0.08f)
+                quadraticTo(
+                    bottomLeftCenter.x + minDim * 0.08f, bottomLeftCenter.y - minDim * 0.08f,
+                    bottomLeftCenter.x + minDim * 0.1f, bottomLeftCenter.y - minDim * 0.1f
+                )
+                quadraticTo(
+                    bottomLeftCenter.x - minDim * 0.02f, bottomLeftCenter.y + minDim * 0.02f,
+                    bottomLeftCenter.x - minDim * 0.1f, bottomLeftCenter.y + minDim * 0.08f
+                )
+            }
+            drawPath(path = chilliPath, color = Color(0xFFC62828))
+            // green stem
+            drawLine(
+                color = Color(0xFF2E7D32),
+                start = androidx.compose.ui.geometry.Offset(bottomLeftCenter.x + minDim * 0.09f, bottomLeftCenter.y - Math.abs(minDim * 0.09f).toFloat()),
+                end = androidx.compose.ui.geometry.Offset(bottomLeftCenter.x + minDim * 0.14f, bottomLeftCenter.y - Math.abs(minDim * 0.14f).toFloat()),
+                strokeWidth = minDim * 0.015f
+            )
+        }
+
+        // 4. Fenugreek Seeds / Rock Salt / Asafoetida (bottom right)
+        val bottomRightCenter = androidx.compose.ui.geometry.Offset(center.x + minDim * 0.18f, center.y + minDim * 0.18f)
+        drawCircle(color = Color(0xFFFFECB3).copy(alpha = 0.4f), radius = minDim * 0.14f, center = bottomRightCenter)
+        // Little golden/amber square-ish seeds
+        for (i in 0..8) {
+            val offset = androidx.compose.ui.geometry.Offset(((i % 3) - 1) * 22f, ((i / 3) - 1) * 22f)
+            drawRoundRect(
+                color = Color(0xFFFF8F00),
+                topLeft = bottomRightCenter + (offset * (minDim / 200f)) - androidx.compose.ui.geometry.Offset(minDim * 0.015f, minDim * 0.015f),
+                size = androidx.compose.ui.geometry.Size(minDim * 0.03f, minDim * 0.03f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(minDim * 0.005f)
+            )
+        }
+    }
+}
+
+@Composable
+fun SunCuredStoryDrawing(
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val minDim = w.coerceAtMost(h)
+
+        // 1. Warm Glowing Sun (top-right area)
+        val sunCenter = androidx.compose.ui.geometry.Offset(w * 0.75f, h * 0.28f)
+        drawCircle(
+            color = Color(0xFFFFF9C4).copy(alpha = 0.5f),
+            radius = minDim * 0.35f,
+            center = sunCenter
+        )
+        drawCircle(
+            color = Color(0xFFFFE082).copy(alpha = 0.8f),
+            radius = minDim * 0.22f,
+            center = sunCenter
+        )
+        drawCircle(
+            color = Color(0xFFFFCA28),
+            radius = minDim * 0.14f,
+            center = sunCenter
+        )
+
+        // Radiant Sunbeams / rays
+        for (i in 0 until 8) {
+            val angle = i * 45f
+            val rad = Math.toRadians(angle.toDouble())
+            val startX = sunCenter.x + (Math.cos(rad) * minDim * 0.18f).toFloat()
+            val startY = sunCenter.y + (Math.sin(rad) * minDim * 0.18f).toFloat()
+            val endX = sunCenter.x + (Math.cos(rad) * minDim * 0.38f).toFloat()
+            val endY = sunCenter.y + (Math.sin(rad) * minDim * 0.38f).toFloat()
+            drawLine(
+                color = Color(0xFFFFD54F).copy(alpha = 0.6f),
+                start = androidx.compose.ui.geometry.Offset(startX, startY),
+                end = androidx.compose.ui.geometry.Offset(endX, endY),
+                strokeWidth = minDim * 0.015f
+            )
+        }
+
+        // 2. Traditional earthen curing shelf / platform
+        val shelfPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.1f, h * 0.85f)
+            lineTo(w * 0.9f, h * 0.85f)
+            lineTo(w * 0.85f, h * 0.94f)
+            lineTo(w * 0.15f, h * 0.94f)
+            close()
+        }
+        drawPath(path = shelfPath, color = Color(0xFFD7CCC8))
+        drawPath(path = shelfPath, color = Color(0xFF8D6E63), style = androidx.compose.ui.graphics.drawscope.Stroke(width = minDim * 0.015f))
+
+        // 3. Earthen glass jar baking in sun heat (outline drawing)
+        val jarLeft = w * 0.28f
+        val jarTop = h * 0.44f
+        val jarW = minDim * 0.28f
+        val jarH = minDim * 0.40f
+
+        // Draw Jar outline on platform
+        drawRoundRect(
+            color = Color(0x228D6E63),
+            topLeft = androidx.compose.ui.geometry.Offset(jarLeft, jarTop),
+            size = androidx.compose.ui.geometry.Size(jarW, jarH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(jarW * 0.15f)
+        )
+        drawRoundRect(
+            color = Color(0xFFBD4B2A),
+            topLeft = androidx.compose.ui.geometry.Offset(jarLeft, jarTop),
+            size = androidx.compose.ui.geometry.Size(jarW, jarH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(jarW * 0.15f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = minDim * 0.02f)
+        )
+
+        // lid
+        drawRoundRect(
+            color = Color(0xFF3E2723),
+            topLeft = androidx.compose.ui.geometry.Offset(jarLeft + jarW * 0.15f, jarTop - jarH * 0.15f),
+            size = androidx.compose.ui.geometry.Size(jarW * 0.70f, jarH * 0.15f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(jarW * 0.05f)
+        )
+
+        // Heat waves rising from jar
+        val wavePath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(jarLeft + jarW * 0.3f, jarTop - jarH * 0.2f)
+            quadraticTo(jarLeft + jarW * 0.2f, jarTop - jarH * 0.32f, jarLeft + jarW * 0.32f, jarTop - jarH * 0.44f)
+            
+            moveTo(jarLeft + jarW * 0.7f, jarTop - jarH * 0.2f)
+            quadraticTo(jarLeft + jarW * 0.6f, jarTop - jarH * 0.32f, jarLeft + jarW * 0.72f, jarTop - jarH * 0.44f)
+        }
+        drawPath(path = wavePath, color = Color(0xFFFFB74D).copy(alpha = 0.8f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = minDim * 0.015f))
+    }
+}
+
+/**
+ * Zoomable Wrapper component that supports dual-axis pinch, double tap to zoom, and drag/pan.
+ */
+@Composable
+fun ZoomableContainer(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.Transparent)
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    scale = (scale * zoom).coerceIn(1f, 4f)
+                    if (scale == 1f) {
+                        offset = androidx.compose.ui.geometry.Offset.Zero
+                    } else {
+                        offset = androidx.compose.ui.geometry.Offset(
+                            x = offset.x + pan.x * scale,
+                            y = offset.y + pan.y * scale
+                        )
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (scale > 1f) {
+                            scale = 1f
+                            offset = androidx.compose.ui.geometry.Offset.Zero
+                        } else {
+                            scale = 2.5f
+                        }
+                    }
+                )
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offset.x,
+                    translationY = offset.y
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * Immersive Full Screen Gallery Dialog with premium controls, Zoom gestures,
+ * and seamless slide indicators.
+ */
+@Composable
+fun FullScreenImagePreview(
+    product: Product,
+    selectedWeight: String,
+    initialPage: Int,
+    slides: List<AchaariGallerySlide>,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { slides.size })
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFC110907)) // Very dark premium chocolate/black background
+        ) {
+            // Close Button
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(24.dp)
+                    .size(44.dp)
+                    .background(Color.White.copy(alpha = 0.15f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close Preview",
+                    tint = Color.White
+                )
+            }
+
+            // Slide Counter (top center)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.4f))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "${pagerState.currentPage + 1} / ${slides.size}",
+                    color = Color(0xFFFFD54F),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+
+            // Interactive Pager
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.75f)
+                    .align(Alignment.Center)
+            ) { page ->
+                val slide = slides[page]
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    ZoomableContainer(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(20.dp)
+                    ) {
+                        when (slide.type) {
+                            AchaariGallerySlideType.MAIN_JAR -> {
+                                Box(
+                                    modifier = Modifier.size(240.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (product.id == "p_mango" && selectedWeight == "900g") {
+                                        MangoPickle900gJarDrawing(modifier = Modifier.fillMaxSize())
+                                    } else if (product.category == "Pickles" || product.category == "Vinegar") {
+                                        val drawingColor = when {
+                                            product.id == "p_green_chilli" -> Color(0xFF4A7C59)
+                                            product.id == "p_lemon" -> Color(0xFFFFD54F)
+                                            product.id == "p_garlic" -> Color(0xFFD7CCC8)
+                                            product.category == "Vinegar" -> Color(0xFF7B1FA2)
+                                            else -> Color(0xFFE65100)
+                                        }
+                                        PickleJarDrawing(modifier = Modifier.fillMaxSize(), accentColor = drawingColor)
+                                    } else {
+                                        GheePotDrawing(modifier = Modifier.fillMaxSize())
+                                    }
+                                }
+                            }
+                            AchaariGallerySlideType.INGREDIENTS_CLOSEUP -> {
+                                IngredientsCloseupDrawing(
+                                    modifier = Modifier.size(240.dp),
+                                    category = product.category
+                                )
+                            }
+                            AchaariGallerySlideType.SUN_CURED_STORY -> {
+                                SunCuredStoryDrawing(
+                                    modifier = Modifier.size(250.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Text Story details for Slide
+                    Text(
+                        text = slide.title,
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = slide.subtitle,
+                        color = Color(0xFFFFE0B2),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
+
+            // Indicator Dots at bottom
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 40.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                slides.forEachIndexed { index, _ ->
+                    val isSelected = index == pagerState.currentPage
+                    val width by animateDpAsState(
+                        targetValue = if (isSelected) 24.dp else 8.dp,
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                        label = "dotWidth"
+                    )
+                    val color by animateColorAsState(
+                        targetValue = if (isSelected) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.3f),
+                        animationSpec = tween(150),
+                        label = "dotColor"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = width, height = 8.dp)
+                            .clip(CircleShape)
+                            .background(color)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Main Premium Product Image Gallery Component featuring a smooth auto/manual Horizontal Pager,
+ * full page indicators, immersive gestures, and beautiful hand-crafted illustration pages.
+ */
+@Composable
+fun AchaariProductImageGallery(
+    product: Product,
+    selectedWeight: String,
+    modifier: Modifier = Modifier
+) {
+    val slides = remember(product.id, selectedWeight) {
+        listOf(
+            AchaariGallerySlide(
+                title = product.name.split("(").firstOrNull()?.trim() ?: product.name,
+                subtitle = "Handcrafted with love in small batches. Premium traditional jar layout.",
+                type = AchaariGallerySlideType.MAIN_JAR
+            ),
+            AchaariGallerySlide(
+                title = "Hand-Selected Spice Ingredients",
+                subtitle = "Pure cold-pressed mustard oil, whole spices roasted over dry firewood, and farm-fresh ingredients.",
+                type = AchaariGallerySlideType.INGREDIENTS_CLOSEUP
+            ),
+            AchaariGallerySlide(
+                title = "Traditional Solar Cured Story",
+                subtitle = "Aged naturally under the morning sun in traditional glass jars to develop robust authentic ferments.",
+                type = AchaariGallerySlideType.SUN_CURED_STORY
+            )
+        )
+    }
+
+    val pagerState = rememberPagerState(pageCount = { slides.size })
+    var showFullscreenDialog by remember { mutableStateOf(false) }
+    var selectedFullscreenPage by remember { mutableStateOf(0) }
+
+    if (showFullscreenDialog) {
+        FullScreenImagePreview(
+            product = product,
+            selectedWeight = selectedWeight,
+            initialPage = selectedFullscreenPage,
+            slides = slides,
+            onDismiss = { showFullscreenDialog = false }
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(260.dp)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFCF9F2), Color(0xFFF5EFEB))
+                )
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Slider Content
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val slide = slides[page]
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable {
+                            selectedFullscreenPage = page
+                            showFullscreenDialog = true
+                        }
+                        .padding(top = 45.dp, bottom = 25.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (slide.type) {
+                        AchaariGallerySlideType.MAIN_JAR -> {
+                            Box(
+                                modifier = Modifier.size(160.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (product.id == "p_mango" && selectedWeight == "900g") {
+                                    MangoPickle900gJarDrawing(modifier = Modifier.fillMaxSize())
+                                } else if (product.category == "Pickles" || product.category == "Vinegar") {
+                                    val drawingColor = when {
+                                        product.id == "p_green_chilli" -> Color(0xFF4A7C59)
+                                        product.id == "p_lemon" -> Color(0xFFFFD54F)
+                                        product.id == "p_garlic" -> Color(0xFFD7CCC8)
+                                        product.category == "Vinegar" -> Color(0xFF7B1FA2)
+                                        else -> Color(0xFFE65100)
+                                    }
+                                    PickleJarDrawing(modifier = Modifier.fillMaxSize(), accentColor = drawingColor)
+                                } else {
+                                    GheePotDrawing(modifier = Modifier.fillMaxSize())
+                                }
+                            }
+                        }
+                        AchaariGallerySlideType.INGREDIENTS_CLOSEUP -> {
+                            IngredientsCloseupDrawing(
+                                modifier = Modifier.size(160.dp),
+                                category = product.category
+                            )
+                        }
+                        AchaariGallerySlideType.SUN_CURED_STORY -> {
+                            SunCuredStoryDrawing(
+                                modifier = Modifier.size(170.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Hint badge: "Tap to Zoom"
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x8D1E100C))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ZoomIn,
+                        contentDescription = "Tap to zoom",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "TAP TO ZOOM",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp
+                    )
+                }
+            }
+        }
+
+        // Indicator dots at bottom of pager
+        Row(
+            modifier = Modifier.padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            slides.forEachIndexed { index, _ ->
+                val isSelected = index == pagerState.currentPage
+                val width by animateDpAsState(
+                    targetValue = if (isSelected) 14.dp else 6.dp,
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "dotWidth"
+                )
+                val alpha by animateFloatAsState(
+                    targetValue = if (isSelected) 1.0f else 0.4f,
+                    animationSpec = tween(150),
+                    label = "dotAlpha"
+                )
+                Box(
+                    modifier = Modifier
+                        .size(width = width, height = 6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            color = Color(0xFFBD4B2A).copy(alpha = alpha)
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SizeJarIcon(
+    sizeMultiplier: Float,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier.size((22 * sizeMultiplier).dp)) {
+        val w = size.width
+        val h = size.height
+        val jarPath = androidx.compose.ui.graphics.Path().apply {
+            // Jar mouth/lid
+            moveTo(w * 0.25f, h * 0.12f)
+            lineTo(w * 0.75f, h * 0.12f)
+            lineTo(w * 0.75f, h * 0.24f)
+            lineTo(w * 0.25f, h * 0.24f)
+            close()
+            
+            // Jar neck
+            moveTo(w * 0.32f, h * 0.24f)
+            lineTo(w * 0.68f, h * 0.24f)
+            
+            // Jar body
+            lineTo(w * 0.82f, h * 0.45f)
+            lineTo(w * 0.82f, h * 0.88f)
+            quadraticTo(w * 0.82f, h * 0.95f, w * 0.72f, h * 0.95f)
+            lineTo(w * 0.28f, h * 0.95f)
+            quadraticTo(w * 0.18f, h * 0.95f, w * 0.18f, h * 0.88f)
+            lineTo(w * 0.18f, h * 0.45f)
+            close()
+        }
+        drawPath(
+            path = jarPath,
+            color = tint,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
+        )
+    }
+}
+
+fun getWeightVisualMultiplier(weight: String): Float {
+    return when {
+        weight.contains("75") -> 0.75f
+        weight.contains("175") -> 0.9f
+        weight.contains("250") -> 0.95f
+        weight.contains("450") -> 1.05f
+        weight.contains("500") -> 1.1f
+        weight.contains("900") -> 1.25f
+        weight.contains("1L") || weight.contains("1kg") -> 1.3f
+        else -> 1.0f
+    }
+}
+
+fun getStockStatusForWeight(weight: String, productId: String): Pair<String, Color> {
+    return when {
+        weight.contains("900") || weight.contains("1L") || weight.contains("1kg") -> {
+            if (productId == "p_mango") {
+                Pair("Only 3 Left", Color(0xFFC62828))
+            } else {
+                Pair("Only 8 Left", Color(0xFFE65100))
+            }
+        }
+        weight.contains("450") || weight.contains("500") -> {
+            Pair("Low Stock", Color(0xFFE65100))
+        }
+        else -> {
+            Pair("In Stock", Color(0xFF2E7D32))
+        }
+    }
+}
+
 // --- PRODUCT DETAIL OVERLAY SCREEN ---
 
 @Composable
 fun ProductDetailOverlay(
     product: Product,
     viewModel: AchaariViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onBuyNowClick: () -> Unit = {}
 ) {
     val favorites by viewModel.favorites.collectAsState()
     val isFav = favorites.any { it.id == product.id }
@@ -722,12 +3193,13 @@ fun ProductDetailOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(260.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0xFFFCF9F2), Color(0xFFF5EFEB))
-                            )
-                        )
                 ) {
+                    AchaariProductImageGallery(
+                        product = product,
+                        selectedWeight = selectedWeight,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
                     // Back button
                     IconButton(
                         onClick = onDismiss,
@@ -735,7 +3207,7 @@ fun ProductDetailOverlay(
                             .align(Alignment.TopStart)
                             .padding(16.dp)
                             .size(40.dp)
-                            .background(Color.White, CircleShape)
+                            .background(Color.White.copy(alpha = 0.85f), CircleShape)
                     ) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color(0xFFBD4B2A))
                     }
@@ -747,36 +3219,13 @@ fun ProductDetailOverlay(
                             .align(Alignment.TopEnd)
                             .padding(16.dp)
                             .size(40.dp)
-                            .background(Color.White, CircleShape)
+                            .background(Color.White.copy(alpha = 0.85f), CircleShape)
                     ) {
                         Icon(
                             imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "Wishlist",
                             tint = if (isFav) Color(0xFFBD4B2A) else Color.Gray
                         )
-                    }
-
-                    // Drawing inside detail header
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = 40.dp, bottom = 24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (product.id == "p_mango" && selectedWeight == "900g") {
-                            MangoPickle900gJarDrawing(modifier = Modifier.size(180.dp))
-                        } else if (product.category == "Pickles" || product.category == "Vinegar") {
-                            val drawingColor = when {
-                                product.id == "p_green_chilli" -> Color(0xFF4A7C59)
-                                product.id == "p_lemon" -> Color(0xFFFFD54F)
-                                product.id == "p_garlic" -> Color(0xFFD7CCC8)
-                                product.category == "Vinegar" -> Color(0xFF7B1FA2)
-                                else -> Color(0xFFE65100)
-                            }
-                            PickleJarDrawing(modifier = Modifier.size(180.dp), accentColor = drawingColor)
-                        } else {
-                            GheePotDrawing(modifier = Modifier.size(180.dp))
-                        }
                     }
                 }
 
@@ -787,26 +3236,46 @@ fun ProductDetailOverlay(
                         .verticalScroll(rememberScrollState())
                         .padding(20.dp)
                 ) {
-                    // Badges and title
+                    // --- PREMIUM BRAND HEADER ---
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Brand and SKU
+                        Column {
+                            Text(
+                                text = "ACHAARI BROTHERS",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFBD4B2A),
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            val sku = "AB-${product.category.take(3).uppercase()}-${product.id.substringAfter("p_").uppercase()}-${selectedWeight.uppercase()}"
+                            Text(
+                                text = "SKU: $sku",
+                                fontSize = 10.sp,
+                                color = Color.Gray,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+
+                        // Veg Badge
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color(0xFFE8F5E9))
+                                .border(BorderStroke(1.dp, Color(0xFFC8E6C9)), RoundedCornerShape(6.dp))
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                // Veg symbol representation (green circle inside square border)
                                 Box(
                                     modifier = Modifier
-                                        .size(10.dp)
-                                        .border(1.dp, Color(0xFF4A7C59))
-                                        .padding(2.dp)
+                                        .size(8.dp)
+                                        .border(BorderStroke(1.dp, Color(0xFF4A7C59)))
+                                        .padding(1.5.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -815,17 +3284,64 @@ fun ProductDetailOverlay(
                                             .background(Color(0xFF4A7C59))
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "100% VEGETARIAN",
+                                    text = "100% VEG",
                                     color = Color(0xFF4A7C59),
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
+                                    fontSize = 9.sp,
+                                    letterSpacing = 0.5.sp
                                 )
                             }
                         }
+                    }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // --- PRODUCT NAME ---
+                    Text(
+                        text = product.name,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF3E2723),
+                        fontFamily = FontFamily.Serif,
+                        lineHeight = 28.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    // --- SUBTITLE & DESCRIPTION SUBTITLE ---
+                    val processingMethod = when (product.category) {
+                        "Pickles" -> "Traditionally Matured in Sunlight"
+                        "Ghee" -> "Vedic Bilona Hand-Churned Method"
+                        "Vinegar" -> "Naturally Fermented & Aged"
+                        "Jaggery" -> "Organic, Unrefined & Chemical-Free"
+                        else -> "Traditionally Prepared Gourmet Selection"
+                    }
+                    Text(
+                        text = "${product.texture} • $processingMethod",
+                        fontSize = 12.sp,
+                        color = Color(0xFFBD4B2A),
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // --- RATING & STOCK STATUS ROW ---
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Rating & reviews
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFFFFDF9))
+                                .border(BorderStroke(1.dp, Color(0xFFF5EFEB)), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Star,
                                 contentDescription = "Star",
@@ -834,41 +3350,189 @@ fun ProductDetailOverlay(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${product.rating} (${product.reviewsCount} reviews)",
+                                text = "${product.rating}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.DarkGray
+                                color = Color(0xFF3E2723)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "•",
+                                fontSize = 12.sp,
+                                color = Color.LightGray
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "${product.reviewsCount} Reviews",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.Gray
+                            )
+                        }
+
+                        // Stock Status Badge
+                        val isLowStock = product.id == "p_mango"
+                        val stockText = if (isLowStock) "Only 8 Jars Left!" else "In Stock"
+                        val stockBg = if (isLowStock) Color(0xFFFFEBEE) else Color(0xFFE8F5E9)
+                        val stockColor = if (isLowStock) Color(0xFFC62828) else Color(0xFF2E7D32)
+                        
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(stockBg)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(stockColor)
+                                )
+                                Text(
+                                    text = stockText.uppercase(),
+                                    color = stockColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.5.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // --- PRICING CARD SECTION ---
+                    val mrpPrice = (singlePrice * 1.25).toInt()
+                    val discountPct = 20
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFCF9F2)),
+                        border = BorderStroke(1.dp, Color(0xFFE5DDD3))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "₹${singlePrice.toInt()}",
+                                        fontSize = 26.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFFBD4B2A)
+                                    )
+                                    Text(
+                                        text = "MRP ₹$mrpPrice",
+                                        fontSize = 14.sp,
+                                        color = Color.Gray,
+                                        textDecoration = TextDecoration.LineThrough,
+                                        modifier = Modifier.padding(bottom = 3.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Inclusive of all taxes • Pack size: $selectedWeight",
+                                    fontSize = 11.sp,
+                                    color = Color.Gray,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            // Discount Percentage Badge
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFBD4B2A))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "$discountPct% OFF",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // --- INTERACTION BUTTONS (SHARE & WISHLIST) ---
+                    val context = LocalContext.current
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Share Button
+                        OutlinedButton(
+                            onClick = {
+                                Toast.makeText(
+                                    context,
+                                    "Product link for ${product.name} copied! Share the authentic taste.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            border = BorderStroke(1.dp, Color(0xFFBD4B2A)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFBD4B2A)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Share",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        // Wishlist Button inside the layout
+                        Button(
+                            onClick = { viewModel.toggleFavorite(product) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isFav) Color(0xFF3E2723) else Color(0xFFFCF9F2),
+                                contentColor = if (isFav) Color.White else Color(0xFF3E2723)
+                            ),
+                            border = if (!isFav) BorderStroke(1.dp, Color(0xFFE5DDD3)) else null,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Wishlist",
+                                tint = if (isFav) Color(0xFFBD4B2A) else Color.Gray,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isFav) "Wishlisted" else "Wishlist",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = product.name,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Color(0xFF3E2723),
-                        fontFamily = FontFamily.Serif
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    val processingMethod = when (product.category) {
-                        "Pickles" -> "Traditionally Matured"
-                        "Ghee" -> "Vedic Bilona Method Churned"
-                        "Vinegar" -> "Naturally Fermented"
-                        "Jaggery" -> "Organic & Unrefined"
-                        else -> "Traditionally Prepared"
-                    }
-                    Text(
-                        text = "${product.texture} | $processingMethod",
-                        fontSize = 12.sp,
-                        color = Color(0xFFBD4B2A),
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(24.dp))
 
                     Text(
                         text = "About this item",
@@ -930,39 +3594,95 @@ fun ProductDetailOverlay(
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         product.weightOptions.forEach { weight ->
                             val isSelected = selectedWeight == weight
+                            
+                            val bgAnimate by animateColorAsState(
+                                targetValue = if (isSelected) Color(0xFFBD4B2A) else Color.White,
+                                label = "bg"
+                            )
+                            val borderAnimate by animateColorAsState(
+                                targetValue = if (isSelected) Color(0xFFBD4B2A) else Color(0xFFE5DDD3),
+                                label = "border"
+                            )
+                            val titleColorAnimate by animateColorAsState(
+                                targetValue = if (isSelected) Color.White else Color(0xFF3E2723),
+                                label = "title"
+                            )
+                            val priceColorAnimate by animateColorAsState(
+                                targetValue = if (isSelected) Color(0xFFFFD54F) else Color(0xFFBD4B2A),
+                                label = "price"
+                            )
+                            val scaleAnimate by animateFloatAsState(
+                                targetValue = if (isSelected) 1.05f else 1.0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessLow
+                                ),
+                                label = "scale"
+                            )
+                            
+                            val stockStatus = getStockStatusForWeight(weight, product.id)
+                            val stockColorAnimate by animateColorAsState(
+                                targetValue = if (isSelected) Color.White.copy(alpha = 0.85f) else stockStatus.second,
+                                label = "stockColor"
+                            )
+
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .graphicsLayer(
+                                        scaleX = scaleAnimate,
+                                        scaleY = scaleAnimate
+                                    )
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSelected) Color(0xFFBD4B2A) else Color.White)
+                                    .background(bgAnimate)
                                     .border(
                                         width = 1.5.dp,
-                                        color = if (isSelected) Color(0xFFBD4B2A) else Color(0xFFE0D9D0),
+                                        color = borderAnimate,
                                         shape = RoundedCornerShape(12.dp)
                                     )
                                     .clickable { selectedWeight = weight }
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    // Visual Jar Icon scales by weight capacity
+                                    SizeJarIcon(
+                                        sizeMultiplier = getWeightVisualMultiplier(weight),
+                                        tint = titleColorAnimate,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                    
                                     Text(
                                         text = weight,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) Color.White else Color(0xFF3E2723)
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = titleColorAnimate
                                     )
+                                    
                                     // Calculate relative price for this option
                                     val optIdx = product.weightOptions.indexOf(weight)
                                     val multi = product.priceMultipliers.getOrNull(optIdx) ?: 1.0
                                     Text(
                                         text = "₹${(product.basePrice * multi).toInt()}",
                                         fontSize = 11.sp,
-                                        color = if (isSelected) Color(0xFFFFD54F) else Color.Gray,
-                                        fontWeight = FontWeight.SemiBold
+                                        color = priceColorAnimate,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    // Dynamic Stock Availability Status
+                                    Text(
+                                        text = stockStatus.first,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = stockColorAnimate,
+                                        letterSpacing = 0.2.sp
                                     )
                                 }
                             }
@@ -991,75 +3711,331 @@ fun ProductDetailOverlay(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(24.dp))
+                    AchaariTrustSection(modifier = Modifier.fillMaxWidth())
+
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Divider(color = Color(0xFFE5DDD3).copy(alpha = 0.5f), thickness = 1.dp)
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    AchaariDeliveryAvailabilitySection(
+                        product = product,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Divider(color = Color(0xFFE5DDD3).copy(alpha = 0.5f), thickness = 1.dp)
+
+                    AchaariCustomerReviewsSection(
+                        product = product,
+                        viewModel = viewModel,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Divider(color = Color(0xFFE5DDD3).copy(alpha = 0.5f), thickness = 1.dp)
+
+                    AchaariRecommendationsContainer(
+                        product = product,
+                        viewModel = viewModel,
+                        onProductClick = { newProduct ->
+                            viewModel.selectProduct(newProduct)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
-                // Bottom buy panel
+                // Bottom buy/purchase panel (Improved & Highly Polished)
                 Surface(
                     tonalElevation = 12.dp,
                     color = Color(0xFFFFFDF9),
-                    modifier = Modifier.fillMaxWidth()
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, Color(0xFFF5EFEB)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        // Quantity selector
+                        // Top Row: Price info & Quantity Selector
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .border(1.dp, Color(0xFFE0D9D0), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 4.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            IconButton(
-                                onClick = { if (quantity > 1) quantity-- },
-                                modifier = Modifier.size(34.dp)
+                            // Elegant Price & Savings Display
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(Icons.Default.Remove, contentDescription = "Decrease", tint = Color.Gray)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Total Price:",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.Gray
+                                    )
+                                    // Animated Price Ticker
+                                    AnimatedContent(
+                                        targetState = totalPrice.toInt(),
+                                        transitionSpec = {
+                                            slideInVertically { height -> height } + fadeIn() togetherWith
+                                                    slideOutVertically { height -> -height } + fadeOut()
+                                        },
+                                        label = "totalPriceTicker"
+                                    ) { targetPrice ->
+                                        Text(
+                                            text = "₹$targetPrice",
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFFBD4B2A)
+                                        )
+                                    }
+                                }
+
+                                val savedAmount = ((singlePrice * 1.25 - singlePrice) * quantity).toInt()
+                                if (savedAmount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFFE8F5E9))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "SAVED ₹$savedAmount",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF2E7D32)
+                                        )
+                                    }
+                                }
                             }
-                            Text(
-                                text = quantity.toString(),
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF3E2723)
-                            )
-                            IconButton(
-                                onClick = { quantity++ },
-                                modifier = Modifier.size(34.dp)
+
+                            // Capsule-Style Quantity Selector (Compact)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(Color(0xFFFCF9F2))
+                                    .border(BorderStroke(1.dp, Color(0xFFE5DDD3)), RoundedCornerShape(20.dp))
+                                    .padding(horizontal = 2.dp, vertical = 2.dp)
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = "Increase", tint = Color.Gray)
+                                IconButton(
+                                    onClick = { if (quantity > 1) quantity-- },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(if (quantity > 1) Color.White else Color.Transparent)
+                                        .shadow(if (quantity > 1) 0.5.dp else 0.dp, CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Remove,
+                                        contentDescription = "Decrease Quantity",
+                                        tint = if (quantity > 1) Color(0xFFBD4B2A) else Color.LightGray,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                
+                                AnimatedContent(
+                                    targetState = quantity,
+                                    transitionSpec = {
+                                        if (targetState > initialState) {
+                                            slideInVertically { height -> height } + fadeIn() togetherWith
+                                                    slideOutVertically { height -> -height } + fadeOut()
+                                        } else {
+                                            slideInVertically { height -> -height } + fadeIn() togetherWith
+                                                    slideOutVertically { height -> height } + fadeOut()
+                                        }.using(
+                                            SizeTransform(clip = false)
+                                        )
+                                    },
+                                    label = "quantityTicker"
+                                ) { targetQty ->
+                                    Text(
+                                        text = targetQty.toString(),
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF3E2723),
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                
+                                IconButton(
+                                    onClick = { quantity++ },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .shadow(0.5.dp, CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Increase Quantity",
+                                        tint = Color(0xFFBD4B2A),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
 
-                        // Total and Add Button
-                        Button(
-                            onClick = {
-                                viewModel.addToCart(product, quantity, selectedWeight)
-                                onDismiss()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4A7C59)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .weight(1f)
-                                .padding(start = 16.dp)
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Bottom Row: Wishlist + Add to Cart + Buy Now
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                            // Tactile Wishlist button with smooth spring/scale animation
+                            var isWishlistPressed by remember { mutableStateOf(false) }
+                            val scale by animateFloatAsState(
+                                targetValue = if (isWishlistPressed) 0.85f else 1.0f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                                label = "wishlistScale"
+                            )
+
+                            IconButton(
+                                onClick = {
+                                    isWishlistPressed = true
+                                    viewModel.toggleFavorite(product)
+                                },
+                                modifier = Modifier
+                                    .graphicsLayer(scaleX = scale, scaleY = scale)
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isFav) Color(0xFFFCEBE6) else Color(0xFFFCF9F2))
+                                    .border(
+                                        BorderStroke(
+                                            1.dp,
+                                            if (isFav) Color(0xFFE57373) else Color(0xFFE5DDD3)
+                                        ),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .testTag("purchase_wishlist_button")
                             ) {
-                                Icon(Icons.Default.ShoppingCart, contentDescription = "Add", tint = Color.White)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Add • ₹${totalPrice.toInt()}",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                LaunchedEffect(isWishlistPressed) {
+                                    if (isWishlistPressed) {
+                                        delay(150)
+                                        isWishlistPressed = false
+                                    }
+                                }
+                                Icon(
+                                    imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = "Toggle Wishlist",
+                                    tint = if (isFav) Color(0xFFD32F2F) else Color(0xFF5D4037),
+                                    modifier = Modifier.size(24.dp)
                                 )
+                            }
+
+                            // Add to Cart Button (Outlined/Slight Fill style)
+                            var isAddingToCart by remember { mutableStateOf(false) }
+                            val addToCartScale by animateFloatAsState(
+                                targetValue = if (isAddingToCart) 0.95f else 1.0f,
+                                label = "addToCartScale"
+                            )
+
+                            Button(
+                                onClick = {
+                                    isAddingToCart = true
+                                    viewModel.addToCart(product, quantity, selectedWeight)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color(0xFF4A7C59)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.5.dp, Color(0xFF4A7C59)),
+                                modifier = Modifier
+                                    .graphicsLayer(scaleX = addToCartScale, scaleY = addToCartScale)
+                                    .height(48.dp)
+                                    .weight(1f)
+                                    .testTag("purchase_add_to_cart_button")
+                            ) {
+                                LaunchedEffect(isAddingToCart) {
+                                    if (isAddingToCart) {
+                                        delay(500)
+                                        isAddingToCart = false
+                                        // Dismiss overlay
+                                        onDismiss()
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    if (isAddingToCart) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            color = Color(0xFF4A7C59),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Adding...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.AddShoppingCart,
+                                            contentDescription = "Add to Cart",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Add to Cart", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            // Buy Now Button (Premium, solid filled brand color)
+                            var isBuyingNow by remember { mutableStateOf(false) }
+                            val buyNowScale by animateFloatAsState(
+                                targetValue = if (isBuyingNow) 0.95f else 1.0f,
+                                label = "buyNowScale"
+                            )
+
+                            Button(
+                                onClick = {
+                                    isBuyingNow = true
+                                    viewModel.addToCart(product, quantity, selectedWeight)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFBD4B2A),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .graphicsLayer(scaleX = buyNowScale, scaleY = buyNowScale)
+                                    .height(48.dp)
+                                    .weight(1f)
+                                    .testTag("purchase_buy_now_button")
+                            ) {
+                                LaunchedEffect(isBuyingNow) {
+                                    if (isBuyingNow) {
+                                        delay(500)
+                                        isBuyingNow = false
+                                        // Navigate to checkout directly via callback
+                                        onBuyNowClick()
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FlashOn,
+                                        contentDescription = "Buy Now",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Buy Now", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -2408,48 +5384,9 @@ fun SupportTabContent(
             }
         }
 
-        // Quality Commitments
+        // Trust Section
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth().shadow(2.dp, RoundedCornerShape(12.dp)),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "The Achaari Promise",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF3E2723)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    val promises = listOf(
-                        "☀️ Aged Under Sun" to "We cure our pickles in traditional ceramic jars (Barnis) under direct sunlight for up to 45 days. No shortcut acids.",
-                        "🫗 Pure Mustard Oil" to "We only use cold-pressed premium mustard oil which acts as a completely natural preservative.",
-                        "🪵 Vedic Bilona Churned" to "Our A2 Ghee is hand-churned from curd, then slowly boiled over wood-fire wood for rich graininess (Danedar).",
-                        "🧪 Zero Preservatives" to "Absolutely no synthetic colors, artificial vinegar, or chemical preservatives. Ever."
-                    )
-
-                    promises.forEach { (title, desc) ->
-                        Row(modifier = Modifier.padding(vertical = 6.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFBD4B2A))
-                                    .align(Alignment.Top)
-                                    .padding(top = 4.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(text = title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFBD4B2A))
-                                Text(text = desc, fontSize = 11.sp, color = Color.Gray, lineHeight = 16.sp)
-                            }
-                        }
-                    }
-                }
-            }
+            AchaariTrustSection(modifier = Modifier.fillMaxWidth())
         }
 
         // Support & Inquiries form
@@ -3947,3 +6884,1878 @@ fun CouponsTabContent(
         }
     }
 }
+
+@Composable
+fun AchaariReviewCard(
+    review: CustomerReview,
+    onImageClick: (String) -> Unit,
+    onHelpfulClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(1.dp, RoundedCornerShape(12.dp)),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color(0xFFE5DDD3).copy(alpha = 0.5f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Top Row: Avatar & Name + Verified Badge + Date
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Initials Avatar
+                    val initials = review.userName.split(" ").mapNotNull { it.firstOrNull() }.take(2).joinToString("").uppercase()
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFBD4B2A).copy(alpha = 0.1f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (initials.isNotEmpty()) initials else "U",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFBD4B2A)
+                        )
+                    }
+                    
+                    Column {
+                        Text(
+                            text = review.userName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF3E2723)
+                        )
+                        if (review.verifiedPurchase) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Verified",
+                                    tint = Color(0xFF4A7C59),
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = "Verified Buyer",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF4A7C59)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = review.date,
+                    fontSize = 10.sp,
+                    color = Color.Gray,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            // Rating Bar + Title
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                    for (i in 1..5) {
+                        val filled = i <= review.rating
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = if (filled) Color(0xFFFFB300) else Color(0xFFE5DDD3),
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = review.title,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF3E2723),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Review Description/Text
+            Text(
+                text = review.reviewText,
+                fontSize = 11.sp,
+                color = Color.DarkGray,
+                lineHeight = 15.sp
+            )
+
+            // Review Images Row (if any)
+            if (review.imageUrls.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(review.imageUrls) { url ->
+                        Card(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clickable { onImageClick(url) },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, Color(0xFFE5DDD3))
+                        ) {
+                            AsyncImage(
+                                model = url,
+                                contentDescription = "Review Photo",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Helpful feedback row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (review.isHelpfulClicked) Color(0xFFBD4B2A).copy(alpha = 0.08f) else Color.Transparent)
+                        .clickable(onClick = onHelpfulClick)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (review.isHelpfulClicked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = "Helpful Button",
+                        tint = if (review.isHelpfulClicked) Color(0xFFBD4B2A) else Color.Gray,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (review.helpfulCount > 0) "Helpful (${review.helpfulCount})" else "Helpful",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (review.isHelpfulClicked) Color(0xFFBD4B2A) else Color.Gray
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AchaariWriteReviewDialog(
+    productId: String,
+    isSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (name: String, rating: Int, title: String, text: String, mockImage: String?) -> Unit
+) {
+    var rating by remember { mutableStateOf(5) }
+    var name by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
+    
+    // For supporting simulated customer image addition
+    var selectedMockImage by remember { mutableStateOf<String?>(null) }
+
+    val mockImages = listOf(
+        "https://images.unsplash.com/photo-1596797038530-2c107229654b?auto=format&fit=crop&q=80&w=300",
+        "https://images.unsplash.com/photo-1589135303604-b93b8c7a2849?auto=format&fit=crop&q=80&w=300",
+        "https://images.unsplash.com/photo-1544816155-12df9643f363?auto=format&fit=crop&q=80&w=300"
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .padding(vertical = 16.dp)
+                .shadow(16.dp, RoundedCornerShape(24.dp)),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Share Your Experience",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF3E2723),
+                        fontFamily = FontFamily.Serif
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.Gray)
+                    }
+                }
+
+                // Interactive Stars
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Your Rating",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.Gray,
+                        letterSpacing = 0.5.sp
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        for (i in 1..5) {
+                            val active = i <= rating
+                            Icon(
+                                imageVector = if (active) Icons.Filled.Star else Icons.Outlined.Star,
+                                contentDescription = "Rate $i stars",
+                                tint = if (active) Color(0xFFFFB300) else Color(0xFFE5DDD3),
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clickable { rating = i }
+                            )
+                        }
+                    }
+                    val ratingLabel = when (rating) {
+                        1 -> "Disappointed"
+                        2 -> "Could be better"
+                        3 -> "Good & Authentic"
+                        4 -> "Delighted!"
+                        else -> "Absolute Perfection!"
+                    }
+                    Text(
+                        text = ratingLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFBD4B2A)
+                    )
+                }
+
+                // Name Input
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Your Name",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF3E2723)
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = { Text("e.g. Ramesh Kumar", fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFFBD4B2A),
+                            unfocusedBorderColor = Color(0xFFE5DDD3),
+                            focusedContainerColor = Color(0xFFFFFDF9)
+                        ),
+                        singleLine = true
+                    )
+                }
+
+                // Title Input
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Review Title",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF3E2723)
+                    )
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        placeholder = { Text("e.g. Absolute nostalgic flavor!", fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFFBD4B2A),
+                            unfocusedBorderColor = Color(0xFFE5DDD3),
+                            focusedContainerColor = Color(0xFFFFFDF9)
+                        ),
+                        singleLine = true
+                    )
+                }
+
+                // Description Input
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Detailed Review",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF3E2723)
+                    )
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        placeholder = { Text("Write your detailed experience here...", fontSize = 12.sp) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(100.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFFBD4B2A),
+                            unfocusedBorderColor = Color(0xFFE5DDD3),
+                            focusedContainerColor = Color(0xFFFFFDF9)
+                        ),
+                        maxLines = 5
+                    )
+                }
+
+                // Add Customer Image Section
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Add Review Photo (Optional)",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF3E2723)
+                    )
+                    
+                    if (selectedMockImage == null) {
+                        Button(
+                            onClick = {
+                                // Pick a random gorgeous pickle mock photo from our list
+                                selectedMockImage = mockImages.random()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFCF9F2)),
+                            border = BorderStroke(1.dp, Color(0xFFE5DDD3)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.AddCircle,
+                                    contentDescription = "Add Photo",
+                                    tint = Color(0xFFBD4B2A),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Simulate Adding Photo",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF3E2723)
+                                )
+                            }
+                        }
+                    } else {
+                        // Display attached thumbnail
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFFCF9F2))
+                                .border(BorderStroke(1.dp, Color(0xFFE5DDD3)), RoundedCornerShape(10.dp))
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Card(
+                                    modifier = Modifier.size(44.dp),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = selectedMockImage,
+                                        contentDescription = "Selected Photo",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                                Text(
+                                    text = "pickle_photo_attached.jpg",
+                                    fontSize = 10.sp,
+                                    color = Color.DarkGray,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            IconButton(onClick = { selectedMockImage = null }, modifier = Modifier.size(24.dp)) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Remove",
+                                    tint = Color.Red,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Submit/Cancel buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, Color(0xFFE5DDD3))
+                    ) {
+                        Text(text = "Cancel", fontSize = 12.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                    }
+
+                    Button(
+                        onClick = {
+                            if (text.isNotBlank()) {
+                                onSubmit(name, rating, title, text, selectedMockImage)
+                            }
+                        },
+                        enabled = text.isNotBlank() && !isSubmitting,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFBD4B2A),
+                            disabledContainerColor = Color(0xFFE5DDD3)
+                        ),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isSubmitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Text(text = "Submit", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AchaariCustomerReviewsSection(
+    product: Product,
+    viewModel: AchaariViewModel,
+    modifier: Modifier = Modifier
+) {
+    val reviewsMap by viewModel.productReviews.collectAsState()
+    val isSubmitting by viewModel.isReviewSubmitting.collectAsState()
+    val reviews = reviewsMap[product.id] ?: emptyList()
+
+    var sortOption by remember { mutableStateOf("Most Relevant") }
+    var isSortingLoading by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+
+    var showWriteReviewDialog by remember { mutableStateOf(false) }
+    var selectedImageUrlForPreview by remember { mutableStateOf<String?>(null) }
+
+    val totalReviews = reviews.size
+    val averageRating = if (totalReviews > 0) reviews.map { it.rating }.average() else product.rating
+    val displayReviewCount = if (totalReviews > 0) totalReviews else product.reviewsCount
+
+    // Sort the reviews
+    val sortedReviews = remember(reviews, sortOption) {
+        when (sortOption) {
+            "Highest Rated" -> reviews.sortedByDescending { it.rating }
+            "Lowest Rated" -> reviews.sortedBy { it.rating }
+            "Latest" -> reviews // Pre-populated are in latest order already
+            else -> reviews.sortedByDescending { it.helpfulCount } // Most Relevant
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+    ) {
+        // Section Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "CUSTOMER REVIEWS",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFFBD4B2A),
+                    letterSpacing = 1.2.sp
+                )
+                Text(
+                    text = "What Our Family Says",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF3E2723),
+                    fontFamily = FontFamily.Serif
+                )
+            }
+
+            Button(
+                onClick = { showWriteReviewDialog = true },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBD4B2A)),
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.height(36.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Write Review",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Write Review",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (totalReviews == 0) {
+            // EMPTY STATE
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFCF9F2).copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, Color(0xFFE5DDD3).copy(alpha = 0.5f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "🍯",
+                        fontSize = 36.sp
+                    )
+                    Text(
+                        text = "No Reviews Yet",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF3E2723)
+                    )
+                    Text(
+                        text = "Be the first to share your experience! Your honest feedback helps others discover authentic tastes.",
+                        fontSize = 11.sp,
+                        color = Color.Gray,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 15.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    Button(
+                        onClick = { showWriteReviewDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4A7C59)),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(
+                            text = "Share Your Feedback",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        } else {
+            // RATING SUMMARY & BREAKDOWN CARD
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(1.dp, RoundedCornerShape(16.dp)),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, Color(0xFFE5DDD3).copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Left Column: Big Rating
+                    Column(
+                        modifier = Modifier.weight(0.4f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = String.format("%.1f", averageRating),
+                            fontSize = 42.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF3E2723),
+                            fontFamily = FontFamily.Serif
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            for (i in 1..5) {
+                                val filled = i <= averageRating.toInt()
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = if (filled) Color(0xFFFFB300) else Color(0xFFE5DDD3),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Based on $displayReviewCount reviews",
+                            fontSize = 10.sp,
+                            color = Color.Gray,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    // Divider
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(80.dp)
+                            .background(Color(0xFFE5DDD3).copy(alpha = 0.5f))
+                            .padding(horizontal = 8.dp)
+                    )
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    // Right Column: Breakdown bars
+                    Column(
+                        modifier = Modifier.weight(0.6f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        for (star in 5 downTo 1) {
+                            val count = reviews.count { it.rating == star }
+                            val pct = if (totalReviews > 0) {
+                                count.toFloat() / totalReviews
+                            } else {
+                                // Fallback static breakdown for premium visual appeal if empty
+                                when (star) {
+                                    5 -> 0.85f
+                                    4 -> 0.10f
+                                    3 -> 0.03f
+                                    2 -> 0.01f
+                                    else -> 0.01f
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "$star ★",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF3E2723),
+                                    modifier = Modifier.width(22.dp)
+                                )
+                                LinearProgressIndicator(
+                                    progress = { pct },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = Color(0xFFFFB300),
+                                    trackColor = Color(0xFFFCF9F2),
+                                    strokeCap = StrokeCap.Round
+                                )
+                                Text(
+                                    text = "${(pct * 100).toInt()}%",
+                                    fontSize = 9.sp,
+                                    color = Color.Gray,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.width(24.dp),
+                                    textAlign = TextAlign.End
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // SORTING BAR
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Sort:",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF3E2723)
+                )
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val options = listOf("Most Relevant", "Latest", "Highest Rated", "Lowest Rated")
+                    items(options) { opt ->
+                        val isSelected = sortOption == opt
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (isSelected) Color(0xFFBD4B2A) else Color(0xFFFCF9F2))
+                                .border(
+                                    BorderStroke(1.dp, if (isSelected) Color(0xFFBD4B2A) else Color(0xFFE5DDD3)),
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .clickable {
+                                    if (sortOption != opt) {
+                                        coroutineScope.launch {
+                                            isSortingLoading = true
+                                            sortOption = opt
+                                            delay(500) // Simulated quick sorting
+                                            isSortingLoading = false
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = opt,
+                                fontSize = 10.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) Color.White else Color(0xFF3E2723)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // REVIEWS CARDS / LOADING SHIMMER
+            if (isSortingLoading) {
+                // LOADING STATE: Shimmer Placeholder Cards
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(2) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFFE5DDD3).copy(alpha = 0.3f))
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(Color(0xFFFCF9F2)))
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(modifier = Modifier.width(80.dp).height(10.dp).background(Color(0xFFFCF9F2)))
+                                        Box(modifier = Modifier.width(40.dp).height(8.dp).background(Color(0xFFFCF9F2)))
+                                    }
+                                }
+                                Box(modifier = Modifier.fillMaxWidth().height(12.dp).background(Color(0xFFFCF9F2)))
+                                Box(modifier = Modifier.fillMaxWidth(0.7f).height(12.dp).background(Color(0xFFFCF9F2)))
+                            }
+                        }
+                    }
+                }
+            } else {
+                // RENDER CARDS
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    sortedReviews.forEach { review ->
+                        AchaariReviewCard(
+                            review = review,
+                            onImageClick = { selectedImageUrlForPreview = it },
+                            onHelpfulClick = { viewModel.toggleHelpful(product.id, review.id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // WRITE REVIEW DIALOG
+    if (showWriteReviewDialog) {
+        AchaariWriteReviewDialog(
+            productId = product.id,
+            isSubmitting = isSubmitting,
+            onDismiss = { showWriteReviewDialog = false },
+            onSubmit = { name, rating, title, text, mockImage ->
+                viewModel.submitReview(
+                    productId = product.id,
+                    userName = name,
+                    rating = rating,
+                    title = title,
+                    reviewText = text,
+                    imageUrls = if (mockImage != null) listOf(mockImage) else emptyList()
+                )
+                showWriteReviewDialog = false
+            }
+        )
+    }
+
+    // IMAGE PREVIEW DIALOG
+    if (selectedImageUrlForPreview != null) {
+        Dialog(
+            onDismissRequest = { selectedImageUrlForPreview = null }
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth(0.95f)
+                    .wrapContentHeight()
+                    .shadow(12.dp, RoundedCornerShape(16.dp)),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Black)
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    AsyncImage(
+                        model = selectedImageUrlForPreview,
+                        contentDescription = "Customer Review Photo",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(16.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+
+                    // Close button
+                    IconButton(
+                        onClick = { selectedImageUrlForPreview = null },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .size(32.dp)
+                            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Preview",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- REUSABLE HORIZONTAL PRODUCT CARD ---
+@Composable
+fun HorizontalProductCard(
+    product: Product,
+    isFavorite: Boolean,
+    onProductClick: () -> Unit,
+    onFavoriteToggle: () -> Unit,
+    onAddToCartDirect: () -> Unit,
+    modifier: Modifier = Modifier,
+    isOutOfStock: Boolean = (product.id == "p_carrot" || product.id == "p_redish")
+) {
+    val mrpPrice = (product.basePrice * 1.25).toInt()
+    val discountedPrice = product.basePrice.toInt()
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (!isOutOfStock) {
+                    Modifier.clickable { onProductClick() }
+                } else {
+                    Modifier
+                }
+            )
+            .shadow(AchaariElevation.Level1, AchaariShapes.Medium)
+            .border(1.dp, AchaariDesign.border().copy(alpha = 0.5f), AchaariShapes.Medium),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.White
+        ),
+        shape = AchaariShapes.Medium
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left Column: Product Drawing
+            Box(
+                modifier = Modifier
+                    .size(80.dp)
+                    .clip(AchaariShapes.Small)
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                AchaariDesign.primaryColor().copy(alpha = 0.05f),
+                                AchaariDesign.background().copy(alpha = 0.1f)
+                            )
+                        )
+                    )
+                    .padding(6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (product.category == "Pickles" || product.category == "Vinegar") {
+                    val drawingColor = when {
+                        product.id == "p_green_chilli" -> Color(0xFF3B7A57)
+                        product.id == "p_lemon" -> Color(0xFFFFC107)
+                        product.id == "p_garlic" -> Color(0xFFD7CCC8)
+                        product.category == "Vinegar" -> Color(0xFF7B1FA2)
+                        else -> AchaariDesign.primaryColor()
+                    }
+                    PickleJarDrawing(modifier = Modifier.fillMaxSize(), accentColor = drawingColor)
+                } else {
+                    GheePotDrawing(modifier = Modifier.fillMaxSize())
+                }
+
+                if (isOutOfStock) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.White.copy(alpha = 0.6f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFFE53935), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "SOLD OUT",
+                                color = Color.White,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            // Right Column: Description and details
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .alpha(if (isOutOfStock) 0.5f else 1.0f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "ACHAARI BROTHERS",
+                        style = AchaariTypography.metadata,
+                        color = AchaariDesign.secondaryColor(),
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    )
+
+                    IconButton(
+                        onClick = onFavoriteToggle,
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            tint = if (isFavorite) AchaariDesign.primaryColor() else Color.LightGray,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(
+                    text = product.name,
+                    style = AchaariTypography.componentHeading,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = "Pack of ${product.weightOptions.firstOrNull() ?: "175g"}",
+                    style = AchaariTypography.metadata,
+                    color = Color.Gray
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "₹$discountedPrice",
+                            style = AchaariTypography.componentHeading,
+                            color = AchaariDesign.primaryColor(),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "₹$mrpPrice",
+                            style = AchaariTypography.metadata,
+                            color = Color.Gray,
+                            textDecoration = TextDecoration.LineThrough,
+                            fontSize = 10.sp
+                        )
+                    }
+
+                    if (!isOutOfStock) {
+                        Button(
+                            onClick = onAddToCartDirect,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AchaariDesign.primaryColor()
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(24.dp)
+                        ) {
+                            Text(
+                                text = "ADD",
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- FREQUENTLY BOUGHT TOGETHER SECTION ---
+@Composable
+fun AchaariFrequentlyBoughtTogetherSection(
+    product: Product,
+    viewModel: AchaariViewModel,
+    modifier: Modifier = Modifier
+) {
+    val complementaryProduct = remember(product.id) {
+        if (product.category == "Pickles") {
+            ProductCatalog.getProductById("p_gaon_ghee") ?: ProductCatalog.products.first { it.category == "Ghee" }
+        } else {
+            ProductCatalog.getProductById("p_mango") ?: ProductCatalog.products.first { it.category == "Pickles" }
+        }
+    }
+
+    var isCurrentChecked by remember { mutableStateOf(true) }
+    var isComplementaryChecked by remember { mutableStateOf(true) }
+    val coroutineScope = rememberCoroutineScope()
+    var showBundleAddedToast by remember { mutableStateOf(false) }
+
+    val currentPrice = product.basePrice
+    val compPrice = complementaryProduct.basePrice
+
+    val originalTotal = (if (isCurrentChecked) currentPrice else 0.0) + (if (isComplementaryChecked) compPrice else 0.0)
+    val bothSelected = isCurrentChecked && isComplementaryChecked
+    val discountedTotal = if (bothSelected) originalTotal * 0.9 else originalTotal // 10% Combo savings!
+    val totalSavings = originalTotal - discountedTotal
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+    ) {
+        // Section Header
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "PERFECT PAIRINGS",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                color = AchaariDesign.primaryColor(),
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = "Frequently Bought Together",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF3E2723),
+                fontFamily = FontFamily.Serif
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(1.dp, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF9)),
+            border = BorderStroke(1.dp, Color(0xFFE5DDD3).copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Interactive Pair Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Item 1: Current Product
+                    Column(
+                        modifier = Modifier.weight(0.42f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFFCF9F2))
+                                .padding(8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (product.category == "Pickles" || product.category == "Vinegar") {
+                                PickleJarDrawing(modifier = Modifier.fillMaxSize(), accentColor = AchaariDesign.primaryColor())
+                            } else {
+                                GheePotDrawing(modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = isCurrentChecked,
+                                onCheckedChange = { isCurrentChecked = it },
+                                colors = CheckboxDefaults.colors(checkedColor = AchaariDesign.primaryColor()),
+                                modifier = Modifier.scale(0.8f)
+                            )
+                            Text(
+                                text = product.name.substringBefore(" ("),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF3E2723),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "₹${currentPrice.toInt()}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AchaariDesign.primaryColor()
+                        )
+                    }
+
+                    // Plus icon
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Plus",
+                        tint = Color.Gray,
+                        modifier = Modifier
+                            .weight(0.16f)
+                            .size(20.dp)
+                    )
+
+                    // Item 2: Complementary Product
+                    Column(
+                        modifier = Modifier.weight(0.42f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFFCF9F2))
+                                .padding(8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (complementaryProduct.category == "Pickles" || complementaryProduct.category == "Vinegar") {
+                                PickleJarDrawing(modifier = Modifier.fillMaxSize(), accentColor = Color(0xFFFFB300))
+                            } else {
+                                GheePotDrawing(modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = isComplementaryChecked,
+                                onCheckedChange = { isComplementaryChecked = it },
+                                colors = CheckboxDefaults.colors(checkedColor = AchaariDesign.primaryColor()),
+                                modifier = Modifier.scale(0.8f)
+                            )
+                            Text(
+                                text = complementaryProduct.name.substringBefore(" ("),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF3E2723),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "₹${compPrice.toInt()}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AchaariDesign.primaryColor()
+                        )
+                    }
+                }
+
+                // Divider line
+                Divider(color = Color(0xFFE5DDD3).copy(alpha = 0.5f), thickness = 1.dp)
+
+                // Combo Pricing & Buy Button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.Center) {
+                        Text(
+                            text = "Total Price:",
+                            fontSize = 11.sp,
+                            color = Color.Gray,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "₹${discountedTotal.toInt()}",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFF3E2723)
+                            )
+                            if (bothSelected) {
+                                Text(
+                                    text = "₹${originalTotal.toInt()}",
+                                    fontSize = 11.sp,
+                                    color = Color.Gray,
+                                    textDecoration = TextDecoration.LineThrough
+                                )
+                            }
+                        }
+                        if (bothSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFFE8F5E9))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "Combo Saved ₹${totalSavings.toInt()} (10% Off)",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF4A7C59)
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            coroutineScope.launch {
+                                if (isCurrentChecked) {
+                                    viewModel.addToCart(product, 1, product.weightOptions.first())
+                                }
+                                if (isComplementaryChecked) {
+                                    viewModel.addToCart(complementaryProduct, 1, complementaryProduct.weightOptions.first())
+                                }
+                                showBundleAddedToast = true
+                                delay(2000)
+                                showBundleAddedToast = false
+                            }
+                        },
+                        enabled = isCurrentChecked || isComplementaryChecked,
+                        colors = ButtonDefaults.buttonColors(containerColor = AchaariDesign.primaryColor()),
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Text(
+                            text = if (showBundleAddedToast) "Added Pair!" else "Add Pair to Cart",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- SIMILAR PRODUCTS SECTION ---
+@Composable
+fun AchaariSimilarProductsSection(
+    product: Product,
+    viewModel: AchaariViewModel,
+    onProductClick: (Product) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val favorites by viewModel.favorites.collectAsState()
+    val similarProducts = remember(product.id) {
+        ProductCatalog.products.filter { it.category == product.category && it.id != product.id }
+    }
+
+    if (similarProducts.isEmpty()) return
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "EXPLORE SIMILAR",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                color = AchaariDesign.primaryColor(),
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = "Similar Products",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF3E2723),
+                fontFamily = FontFamily.Serif
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 2.dp)
+        ) {
+            items(similarProducts) { prod ->
+                val isFav = favorites.any { it.id == prod.id }
+                Box(modifier = Modifier.width(180.dp)) {
+                    ProductCard(
+                        product = prod,
+                        isFavorite = isFav,
+                        onProductClick = { onProductClick(prod) },
+                        onFavoriteToggle = { viewModel.toggleFavorite(prod) },
+                        onAddToCartDirect = { viewModel.addToCart(prod, 1, prod.weightOptions.first()) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+// --- RECENTLY VIEWED SECTION ---
+@Composable
+fun AchaariRecentlyViewedSection(
+    currentProduct: Product,
+    viewModel: AchaariViewModel,
+    onProductClick: (Product) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val favorites by viewModel.favorites.collectAsState()
+    val recentlyViewedRaw by viewModel.recentlyViewed.collectAsState()
+    
+    // Filter out current product
+    val listToShow = remember(recentlyViewedRaw, currentProduct.id) {
+        recentlyViewedRaw.filter { it.id != currentProduct.id }
+    }
+
+    if (listToShow.isEmpty()) return
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "YOUR STAPLES",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                color = AchaariDesign.primaryColor(),
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = "Recently Viewed",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF3E2723),
+                fontFamily = FontFamily.Serif
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 2.dp)
+        ) {
+            items(listToShow) { prod ->
+                val isFav = favorites.any { it.id == prod.id }
+                Box(modifier = Modifier.width(260.dp)) {
+                    HorizontalProductCard(
+                        product = prod,
+                        isFavorite = isFav,
+                        onProductClick = { onProductClick(prod) },
+                        onFavoriteToggle = { viewModel.toggleFavorite(prod) },
+                        onAddToCartDirect = { viewModel.addToCart(prod, 1, prod.weightOptions.first()) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+// --- CUSTOMERS ALSO BOUGHT SECTION ---
+@Composable
+fun AchaariCustomersAlsoBoughtSection(
+    product: Product,
+    viewModel: AchaariViewModel,
+    onProductClick: (Product) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val favorites by viewModel.favorites.collectAsState()
+    val customersAlsoBought = remember(product.id) {
+        ProductCatalog.products.filter { it.category != product.category && it.id != product.id }.shuffled().take(4)
+    }
+
+    if (customersAlsoBought.isEmpty()) return
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "DISCOVER POPULAR",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                color = AchaariDesign.primaryColor(),
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = "Customers Also Bought",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF3E2723),
+                fontFamily = FontFamily.Serif
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 2.dp)
+        ) {
+            items(customersAlsoBought) { prod ->
+                val isFav = favorites.any { it.id == prod.id }
+                Box(modifier = Modifier.width(180.dp)) {
+                    ProductCard(
+                        product = prod,
+                        isFavorite = isFav,
+                        onProductClick = { onProductClick(prod) },
+                        onFavoriteToggle = { viewModel.toggleFavorite(prod) },
+                        onAddToCartDirect = { viewModel.addToCart(prod, 1, prod.weightOptions.first()) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+// --- RECOMMENDATIONS MASTER CONTAINER ---
+@Composable
+fun AchaariRecommendationsContainer(
+    product: Product,
+    viewModel: AchaariViewModel,
+    onProductClick: (Product) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        AchaariFrequentlyBoughtTogetherSection(
+            product = product,
+            viewModel = viewModel,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Divider(color = Color(0xFFE5DDD3).copy(alpha = 0.5f), thickness = 1.dp)
+
+        AchaariSimilarProductsSection(
+            product = product,
+            viewModel = viewModel,
+            onProductClick = onProductClick,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Divider(color = Color(0xFFE5DDD3).copy(alpha = 0.5f), thickness = 1.dp)
+
+        AchaariRecentlyViewedSection(
+            currentProduct = product,
+            viewModel = viewModel,
+            onProductClick = onProductClick,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Divider(color = Color(0xFFE5DDD3).copy(alpha = 0.5f), thickness = 1.dp)
+
+        AchaariCustomersAlsoBoughtSection(
+            product = product,
+            viewModel = viewModel,
+            onProductClick = onProductClick,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+// --- REUSABLE DELIVERY AVAILABILITY SECTION ---
+@Composable
+fun AchaariDeliveryAvailabilitySection(
+    product: Product,
+    viewModel: AchaariViewModel,
+    modifier: Modifier = Modifier
+) {
+    val pincode by viewModel.pincode.collectAsState()
+    val deliveryInfo by viewModel.deliveryInfo.collectAsState()
+    val isChecking by viewModel.isCheckingDelivery.collectAsState()
+    val error by viewModel.deliveryError.collectAsState()
+
+    var inputPincode by remember { mutableStateOf(pincode) }
+
+    LaunchedEffect(pincode) {
+        inputPincode = pincode
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(AchaariElevation.Level1, AchaariShapes.Medium)
+            .border(1.dp, AchaariDesign.border().copy(alpha = 0.5f), AchaariShapes.Medium),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF9)),
+        shape = AchaariShapes.Medium
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            // Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LocationOn,
+                    contentDescription = "Delivery Location",
+                    tint = AchaariDesign.primaryColor(),
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Delivery Availability",
+                    style = AchaariTypography.componentHeading,
+                    color = Color(0xFF3E2723),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (deliveryInfo == null) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Enter PIN Code to check delivery dates & charges",
+                        style = AchaariTypography.metadata,
+                        color = Color.Gray
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = inputPincode,
+                            onValueChange = { newValue: String ->
+                                if (newValue.length <= 6 && newValue.all { it.isDigit() }) {
+                                    inputPincode = newValue
+                                }
+                            },
+                            placeholder = { Text("e.g. 400001", color = Color.LightGray, fontSize = 13.sp) },
+                            singleLine = true,
+                            textStyle = AchaariTypography.bodyPrimary.copy(fontSize = 14.sp),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("pincode_input_field"),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AchaariDesign.primaryColor(),
+                                unfocusedBorderColor = Color.LightGray,
+                                cursorColor = AchaariDesign.primaryColor()
+                            ),
+                            trailingIcon = {
+                                if (inputPincode.isNotEmpty()) {
+                                    IconButton(onClick = { inputPincode = "" }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Clear",
+                                            tint = Color.Gray,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+
+                        Button(
+                            onClick = {
+                                viewModel.checkDeliveryAvailability(inputPincode)
+                            },
+                            enabled = inputPincode.length == 6 && !isChecking,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AchaariDesign.primaryColor(),
+                                disabledContainerColor = Color.LightGray
+                            ),
+                            modifier = Modifier
+                                .height(50.dp)
+                                .testTag("pincode_check_button"),
+                            contentPadding = PaddingValues(horizontal = 16.dp)
+                        ) {
+                            if (isChecking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text(
+                                    text = "CHECK",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    if (error != null) {
+                        Text(
+                            text = error ?: "",
+                            color = Color(0xFFE53935),
+                            style = AchaariTypography.metadata,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(start = 2.dp)
+                        )
+                    }
+                }
+            } else {
+                val info = deliveryInfo!!
+                val sdf = SimpleDateFormat("EEE, MMM d", java.util.Locale.getDefault())
+                val calendar = java.util.Calendar.getInstance()
+                calendar.add(java.util.Calendar.DAY_OF_YEAR, info.estimatedDays)
+                val deliveryDateStr = sdf.format(calendar.time)
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFFF5EFEB).copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (info.isAvailable) Color(0xFF4A7C59) else Color(0xFFE53935))
+                            )
+                            Text(
+                                text = "PIN: ${info.pincode}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF3E2723)
+                            )
+                        }
+
+                        Text(
+                            text = "Change PIN",
+                            style = AchaariTypography.metadata.copy(
+                                color = AchaariDesign.primaryColor(),
+                                fontWeight = FontWeight.Bold,
+                                textDecoration = TextDecoration.Underline
+                            ),
+                            modifier = Modifier
+                                .clickable { viewModel.clearDeliveryInfo() }
+                                .testTag("change_pincode_button")
+                        )
+                    }
+
+                    if (!info.isAvailable) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = "Unavailable",
+                                tint = Color(0xFFE53935),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = info.message ?: "Delivery not available to this PIN code.",
+                                fontSize = 12.sp,
+                                color = Color(0xFFE53935),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    } else {
+                        // 1. Delivery Estimate
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Check",
+                                tint = Color(0xFF4A7C59),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Delivered by $deliveryDateStr (${info.estimatedDays} days)",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF2E7D32)
+                                )
+                                Text(
+                                    text = info.message ?: "Standard Home Delivery",
+                                    fontSize = 11.sp,
+                                    color = Color.Gray
+                                )
+                            }
+                        }
+
+                        // 2. Cash on Delivery Status
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (info.codAvailable) Icons.Default.CheckCircle else Icons.Default.Info,
+                                contentDescription = "COD Status",
+                                tint = if (info.codAvailable) Color(0xFF4A7C59) else Color(0xFFFFB300),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (info.codAvailable) "Cash on Delivery (COD) Available" else "Prepaid Payment Only (COD not available)",
+                                fontSize = 12.sp,
+                                color = if (info.codAvailable) Color(0xFF3E2723) else Color(0xFF795548),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+
+                        // 3. Shipping Charges & Free Shipping Eligibility
+                        val subtotal = product.basePrice
+                        val remainingForFree = info.freeShippingThreshold - subtotal
+                        val isFree = subtotal >= info.freeShippingThreshold
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = "Shipping info",
+                                tint = AchaariDesign.secondaryColor(),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = if (isFree) "Shipping Charge: FREE" else "Shipping Charge: ₹${info.shippingCharge.toInt()}",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF3E2723),
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (isFree) {
+                                    Text(
+                                        text = "Congratulations! Eligible for FREE Shipping.",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF4A7C59),
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Add ₹${remainingForFree.toInt()} more worth of products for FREE Shipping! (Orders above ₹${info.freeShippingThreshold.toInt()})",
+                                        fontSize = 11.sp,
+                                        color = AchaariDesign.secondaryColor(),
+                                        fontWeight = FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+
