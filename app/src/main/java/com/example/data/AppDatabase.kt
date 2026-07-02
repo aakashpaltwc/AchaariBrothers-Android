@@ -6,8 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [CartItem::class, FavoriteItem::class, OrderEntity::class, UserEntity::class],
-    version = 4,
+    entities = [CartItem::class, FavoriteItem::class, OrderEntity::class, UserEntity::class, AddressEntity::class],
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -15,6 +15,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun favoriteDao(): FavoriteDao
     abstract fun orderDao(): OrderDao
     abstract fun userDao(): UserDao
+    abstract fun addressDao(): AddressDao
 
     companion object {
         @Volatile

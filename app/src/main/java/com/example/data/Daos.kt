@@ -68,3 +68,27 @@ interface UserDao {
     @Query("SELECT * FROM users")
     fun getAllUsersFlow(): Flow<List<UserEntity>>
 }
+
+@Dao
+interface AddressDao {
+    @Query("SELECT * FROM saved_addresses ORDER BY isDefault DESC, id DESC")
+    fun getAllAddressesFlow(): Flow<List<AddressEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAddress(address: AddressEntity)
+
+    @Update
+    suspend fun updateAddress(address: AddressEntity)
+
+    @Query("DELETE FROM saved_addresses WHERE id = :id")
+    suspend fun deleteAddress(id: Int)
+
+    @Query("UPDATE saved_addresses SET isDefault = 0 WHERE userEmail = :email")
+    suspend fun clearDefaultAddressesForUser(email: String)
+
+    @Query("UPDATE saved_addresses SET isDefault = 0 WHERE userEmail IS NULL")
+    suspend fun clearDefaultAddressesForGuest()
+
+    @Query("UPDATE saved_addresses SET isDefault = 1 WHERE id = :id")
+    suspend fun setDefaultAddress(id: Int)
+}

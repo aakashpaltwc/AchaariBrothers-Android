@@ -10,7 +10,8 @@ data class CartItem(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val productId: String,
     val quantity: Int,
-    val weightOption: String
+    val weightOption: String,
+    val isSavedForLater: Boolean = false
 )
 
 @Entity(tableName = "favorite_items")
@@ -29,7 +30,24 @@ data class OrderEntity(
     val address: String,
     val phone: String,
     val paymentMethod: String,
-    val userEmail: String? = null
+    val userEmail: String? = null,
+    val deliveryDate: String = "",
+    val deliveryTimeSlot: String = "",
+    val deliveryInstructions: String = "",
+    val gstNumber: String = "",
+    val isExpress: Boolean = false
+)
+
+@Entity(tableName = "saved_addresses")
+data class AddressEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val alias: String, // "Home", "Work", "Other"
+    val fullName: String,
+    val phone: String,
+    val addressLine: String,
+    val pincode: String,
+    val isDefault: Boolean = false,
+    val userEmail: String? = null // Associated with logged-in user, optional
 )
 
 @Entity(tableName = "users")

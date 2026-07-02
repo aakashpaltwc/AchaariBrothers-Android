@@ -33,6 +33,14 @@ class AchaariRepository(private val database: AppDatabase) {
         database.cartDao().removeCartItem(id)
     }
 
+    suspend fun setSaveForLater(id: Int, saved: Boolean) {
+        val items = database.cartDao().getCartItemsList()
+        val item = items.find { it.id == id }
+        if (item != null) {
+            database.cartDao().updateCartItem(item.copy(isSavedForLater = saved))
+        }
+    }
+
     suspend fun clearCart() {
         database.cartDao().clearCart()
     }
@@ -49,7 +57,11 @@ class AchaariRepository(private val database: AppDatabase) {
     // --- ORDER ACTIONS ---
     suspend fun placeOrder(order: OrderEntity) {
         database.orderDao().insertOrder(order)
-        database.cartDao().clearCart()
+        // Clear only active cart items and keep saved items
+        val items = database.cartDao().getCartItemsList()
+        items.filter { !it.isSavedForLater }.forEach {
+            database.cartDao().removeCartItem(it.id)
+        }
     }
 
     suspend fun updateOrderStatus(orderId: String, status: String) {
@@ -63,5 +75,43 @@ class AchaariRepository(private val database: AppDatabase) {
 
     suspend fun insertUser(user: UserEntity) {
         database.userDao().insertUser(user)
+    }
+
+    // --- ADDRESS ACTIONS ---
+    val savedAddresses: Flow<List<AddressEntity>> = database.addressDao().getAllAddressesFlow()
+
+    suspend fun insertAddress(address: AddressEntity) {
+        if (address.isDefault) {
+            if (address.userEmail != null) {
+                database.addressDao().clearDefaultAddressesForUser(address.userEmail)
+            } else {
+                database.addressDao().clearDefaultAddressesForGuest()
+            }
+        }
+        database.addressDao().insertAddress(address)
+    }
+
+    suspend fun updateAddress(address: AddressEntity) {
+        if (address.isDefault) {
+            if (address.userEmail != null) {
+                database.addressDao().clearDefaultAddressesForUser(address.userEmail)
+            } else {
+                database.addressDao().clearDefaultAddressesForGuest()
+            }
+        }
+        database.addressDao().updateAddress(address)
+    }
+
+    suspend fun deleteAddress(id: Int) {
+        database.addressDao().deleteAddress(id)
+    }
+
+    suspend fun setDefaultAddress(id: Int, userEmail: String?) {
+        if (userEmail != null) {
+            database.addressDao().clearDefaultAddressesForUser(userEmail)
+        } else {
+            database.addressDao().clearDefaultAddressesForGuest()
+        }
+        database.addressDao().setDefaultAddress(id)
     }
 }

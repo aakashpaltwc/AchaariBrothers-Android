@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.util.UUID
 
 class AchaariViewModel(private val repository: AchaariRepository) : ViewModel() {
@@ -49,6 +50,219 @@ class AchaariViewModel(private val repository: AchaariRepository) : ViewModel() 
 
     private val _isReviewSubmitting = MutableStateFlow(false)
     val isReviewSubmitting = _isReviewSubmitting.asStateFlow()
+
+    fun submitReview(
+        productId: String,
+        userName: String,
+        rating: Int,
+        title: String,
+        reviewText: String,
+        imageUrls: List<String> = emptyList()
+    ) {
+        viewModelScope.launch {
+            _isReviewSubmitting.value = true
+            kotlinx.coroutines.delay(1200) // Simulated network delay for premium feel
+            
+            val currentMap = _productReviews.value.toMutableMap()
+            val list = currentMap[productId]?.toMutableList() ?: mutableListOf()
+            
+            val newReview = CustomerReview(
+                id = "r_" + UUID.randomUUID().toString().take(6),
+                productId = productId,
+                userName = userName.ifBlank { "Verified Buyer" },
+                rating = rating,
+                title = title.ifBlank { "Authentic Flavor" },
+                reviewText = reviewText,
+                date = "Today",
+                verifiedPurchase = true,
+                imageUrls = imageUrls
+            )
+            
+            list.add(0, newReview) // Add to top
+            currentMap[productId] = list
+            _productReviews.value = currentMap
+            _isReviewSubmitting.value = false
+        }
+    }
+
+    fun toggleHelpful(productId: String, reviewId: String) {
+        val currentMap = _productReviews.value.toMutableMap()
+        val list = currentMap[productId]?.map { review ->
+            if (review.id == reviewId) {
+                if (review.isHelpfulClicked) {
+                    review.copy(
+                        helpfulCount = (review.helpfulCount - 1).coerceAtLeast(0),
+                        isHelpfulClicked = false
+                    )
+                } else {
+                    review.copy(
+                        helpfulCount = review.helpfulCount + 1,
+                        isHelpfulClicked = true
+                    )
+                }
+            } else {
+                review
+            }
+        } ?: emptyList()
+        currentMap[productId] = list
+        _productReviews.value = currentMap
+    }
+
+    // --- CART ITEMS WITH DETAILS ---
+    val cartWithDetails: StateFlow<List<CartItemWithDetails>> = repository.cartItems
+        .map { cartItems ->
+            cartItems.mapNotNull { cartItem ->
+                val product = ProductCatalog.getProductById(cartItem.productId)
+                if (product != null) {
+                    val optIndex = product.weightOptions.indexOf(cartItem.weightOption).coerceAtLeast(0)
+                    val multiplier = product.priceMultipliers.getOrNull(optIndex) ?: 1.0
+                    val itemPrice = product.basePrice * multiplier
+                    CartItemWithDetails(cartItem, product, itemPrice)
+                } else {
+                    null
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeCartWithDetails: StateFlow<List<CartItemWithDetails>> = cartWithDetails
+        .map { list -> list.filter { !it.item.isSavedForLater } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val savedForLaterWithDetails: StateFlow<List<CartItemWithDetails>> = cartWithDetails
+        .map { list -> list.filter { it.item.isSavedForLater } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun applyCoupon(code: String) {
+        _appliedCoupon.value = code
+    }
+
+    fun removeCoupon() {
+        _appliedCoupon.value = null
+    }
+
+    fun setSaveForLater(cartId: Int, saved: Boolean) {
+        viewModelScope.launch {
+            repository.setSaveForLater(cartId, saved)
+        }
+    }
+
+    // --- WISHLIST / FAVORITES ---
+    val favorites: StateFlow<List<Product>> = repository.favoriteItems
+        .map { favItems ->
+            favItems.mapNotNull { favItem ->
+                ProductCatalog.getProductById(favItem.productId)
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // --- ORDER HISTORY ---
+    val orders: StateFlow<List<OrderEntity>> = repository.orderHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // --- AUTHENTICATION STATE ---
+    private val _loggedInUser = MutableStateFlow<UserEntity?>(null)
+    val loggedInUser = _loggedInUser.asStateFlow()
+
+    private val _loginEmail = MutableStateFlow("")
+    val loginEmail = _loginEmail.asStateFlow()
+
+    private val _loginPassword = MutableStateFlow("")
+    val loginPassword = _loginPassword.asStateFlow()
+
+    private val _loginError = MutableStateFlow<String?>(null)
+    val loginError = _loginError.asStateFlow()
+
+    private val _signupName = MutableStateFlow("")
+    val signupName = _signupName.asStateFlow()
+
+    private val _signupEmail = MutableStateFlow("")
+    val signupEmail = _signupEmail.asStateFlow()
+
+    private val _signupPhone = MutableStateFlow("")
+    val signupPhone = _signupPhone.asStateFlow()
+
+    private val _signupAddress = MutableStateFlow("")
+    val signupAddress = _signupAddress.asStateFlow()
+
+    private val _signupPassword = MutableStateFlow("")
+    val signupPassword = _signupPassword.asStateFlow()
+
+    private val _signupError = MutableStateFlow<String?>(null)
+    val signupError = _signupError.asStateFlow()
+
+    // --- CHECKOUT FORM STATE ---
+    private val _customerName = MutableStateFlow("")
+    val customerName = _customerName.asStateFlow()
+
+    private val _customerPhone = MutableStateFlow("")
+    val customerPhone = _customerPhone.asStateFlow()
+
+    private val _customerAddress = MutableStateFlow("")
+    val customerAddress = _customerAddress.asStateFlow()
+
+    private val _paymentMethod = MutableStateFlow("Cash on Delivery (COD)")
+    val paymentMethod = _paymentMethod.asStateFlow()
+
+    val savedAddresses: StateFlow<List<AddressEntity>> = repository.savedAddresses
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _selectedAddressId = MutableStateFlow<Int?>(null)
+    val selectedAddressId = _selectedAddressId.asStateFlow()
+
+    // Additional checkout options
+    private val _deliveryDate = MutableStateFlow("")
+    val deliveryDate = _deliveryDate.asStateFlow()
+
+    private val _deliveryTimeSlot = MutableStateFlow("08:00 AM - 11:00 AM (Early Morning)")
+    val deliveryTimeSlot = _deliveryTimeSlot.asStateFlow()
+
+    private val _isExpress = MutableStateFlow(false)
+    val isExpress = _isExpress.asStateFlow()
+
+    private val _isGstInvoiceEnabled = MutableStateFlow(false)
+    val isGstInvoiceEnabled = _isGstInvoiceEnabled.asStateFlow()
+
+    private val _gstNumber = MutableStateFlow("")
+    val gstNumber = _gstNumber.asStateFlow()
+
+    private val _deliveryInstructions = MutableStateFlow("")
+    val deliveryInstructions = _deliveryInstructions.asStateFlow()
+
+    // --- CART CALCULATIONS ---
+    val subtotal: StateFlow<Double> = activeCartWithDetails.map { items ->
+        items.sumOf { it.itemPrice * it.item.quantity }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
+
+    val gstAmount: StateFlow<Double> = subtotal.map { sub ->
+        sub * 0.05 // 5% GST for food items
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
+
+    private val _appliedCoupon = MutableStateFlow<String?>(null)
+    val appliedCoupon = _appliedCoupon.asStateFlow()
+
+    val couponDiscount: StateFlow<Double> = combine(subtotal, _appliedCoupon) { sub, coupon ->
+        if (sub == 0.0 || coupon == null) 0.0
+        else {
+            when (coupon.uppercase()) {
+                "ACHAARI10" -> sub * 0.10
+                "FESTIVE25" -> sub * 0.25
+                "NAMASTE50" -> if (sub >= 150.0) 50.0 else 0.0
+                else -> 0.0
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
+
+    val deliveryFee: StateFlow<Double> = combine(subtotal, _appliedCoupon, _isExpress) { sub, coupon, express ->
+        if (sub == 0.0) 0.0
+        else {
+            val baseFee = if (sub >= 500.0 || coupon?.uppercase() == "FREEGHEE") 0.0 else 49.0
+            if (express) baseFee + 99.0 else baseFee
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
+
+    val finalTotal: StateFlow<Double> = combine(subtotal, gstAmount, deliveryFee, couponDiscount) { sub, gst, deliv, disc ->
+        val sum = sub + gst + deliv - disc
+        if (sum < 0.0) 0.0 else sum
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
     init {
         // Pre-populate reviews
@@ -181,177 +395,96 @@ class AchaariViewModel(private val repository: AchaariRepository) : ViewModel() 
         )
 
         _productReviews.value = reviewsMap
-    }
 
-    fun submitReview(
-        productId: String,
-        userName: String,
-        rating: Int,
-        title: String,
-        reviewText: String,
-        imageUrls: List<String> = emptyList()
-    ) {
+        // Pre-populate addresses if empty
         viewModelScope.launch {
-            _isReviewSubmitting.value = true
-            kotlinx.coroutines.delay(1200) // Simulated network delay for premium feel
-            
-            val currentMap = _productReviews.value.toMutableMap()
-            val list = currentMap[productId]?.toMutableList() ?: mutableListOf()
-            
-            val newReview = CustomerReview(
-                id = "r_" + UUID.randomUUID().toString().take(6),
-                productId = productId,
-                userName = userName.ifBlank { "Verified Buyer" },
-                rating = rating,
-                title = title.ifBlank { "Authentic Flavor" },
-                reviewText = reviewText,
-                date = "Today",
-                verifiedPurchase = true,
-                imageUrls = imageUrls
+            try {
+                val list = repository.savedAddresses.first()
+                if (list.isEmpty()) {
+                    repository.insertAddress(AddressEntity(alias = "Home", fullName = "Aarav Sharma", phone = "9876543210", addressLine = "Flat 405, Barni Mansion, Sun-Cured Complex, Kashi", pincode = "221001", isDefault = true))
+                    repository.insertAddress(AddressEntity(alias = "Office", fullName = "Aarav Sharma", phone = "9876543210", addressLine = "DLF Cyber City, Building 10C, 14th Floor, Sector 24", pincode = "122002", isDefault = false))
+                    repository.insertAddress(AddressEntity(alias = "Ancestral Farm", fullName = "Daadi & Chacha", phone = "9453001245", addressLine = "Achaari Farms, Mango Orchards, Cholapur, Varanasi District", pincode = "221101", isDefault = false))
+                }
+            } catch (e: Exception) {
+                // Ignore empty flow errors
+            }
+        }
+
+        // Auto-select default address when loaded
+        viewModelScope.launch {
+            savedAddresses.collect { list ->
+                if (_selectedAddressId.value == null && list.isNotEmpty()) {
+                    list.find { it.isDefault }?.let { def ->
+                        selectAddress(def)
+                    } ?: selectAddress(list.first())
+                }
+            }
+        }
+    }
+
+
+    fun updateDeliveryDate(value: String) { _deliveryDate.value = value }
+    fun updateDeliveryTimeSlot(value: String) { _deliveryTimeSlot.value = value }
+    fun setExpress(value: Boolean) { _isExpress.value = value }
+    fun setGstInvoiceEnabled(value: Boolean) { _isGstInvoiceEnabled.value = value }
+    fun updateGstNumber(value: String) { _gstNumber.value = value }
+    fun updateDeliveryInstructions(value: String) { _deliveryInstructions.value = value }
+
+    fun selectAddress(address: AddressEntity?) {
+        if (address != null) {
+            _selectedAddressId.value = address.id
+            _customerName.value = address.fullName
+            _customerPhone.value = address.phone
+            _customerAddress.value = address.addressLine + ", PIN: " + address.pincode
+        } else {
+            _selectedAddressId.value = null
+        }
+    }
+
+    fun addAddress(alias: String, name: String, phone: String, addressLine: String, pincode: String, isDefault: Boolean) {
+        viewModelScope.launch {
+            val email = _loggedInUser.value?.email
+            val newAddr = AddressEntity(
+                alias = alias,
+                fullName = name,
+                phone = phone,
+                addressLine = addressLine,
+                pincode = pincode,
+                isDefault = isDefault,
+                userEmail = email
             )
-            
-            list.add(0, newReview) // Add to top
-            currentMap[productId] = list
-            _productReviews.value = currentMap
-            _isReviewSubmitting.value = false
+            repository.insertAddress(newAddr)
         }
     }
 
-    fun toggleHelpful(productId: String, reviewId: String) {
-        val currentMap = _productReviews.value.toMutableMap()
-        val list = currentMap[productId]?.map { review ->
-            if (review.id == reviewId) {
-                if (review.isHelpfulClicked) {
-                    review.copy(
-                        helpfulCount = (review.helpfulCount - 1).coerceAtLeast(0),
-                        isHelpfulClicked = false
-                    )
-                } else {
-                    review.copy(
-                        helpfulCount = review.helpfulCount + 1,
-                        isHelpfulClicked = true
-                    )
-                }
-            } else {
-                review
-            }
-        } ?: emptyList()
-        currentMap[productId] = list
-        _productReviews.value = currentMap
-    }
-
-    // --- CART ITEMS WITH DETAILS ---
-    val cartWithDetails: StateFlow<List<CartItemWithDetails>> = repository.cartItems
-        .map { cartItems ->
-            cartItems.mapNotNull { cartItem ->
-                val product = ProductCatalog.getProductById(cartItem.productId)
-                if (product != null) {
-                    val optIndex = product.weightOptions.indexOf(cartItem.weightOption).coerceAtLeast(0)
-                    val multiplier = product.priceMultipliers.getOrNull(optIndex) ?: 1.0
-                    val itemPrice = product.basePrice * multiplier
-                    CartItemWithDetails(cartItem, product, itemPrice)
-                } else {
-                    null
-                }
-            }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // --- CART CALCULATIONS ---
-    val subtotal: StateFlow<Double> = cartWithDetails.map { items ->
-        items.sumOf { it.itemPrice * it.item.quantity }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
-    val gstAmount: StateFlow<Double> = subtotal.map { sub ->
-        sub * 0.05 // 5% GST for food items
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
-    private val _appliedCoupon = MutableStateFlow<String?>(null)
-    val appliedCoupon = _appliedCoupon.asStateFlow()
-
-    val couponDiscount: StateFlow<Double> = combine(subtotal, _appliedCoupon) { sub, coupon ->
-        if (sub == 0.0 || coupon == null) 0.0
-        else {
-            when (coupon.uppercase()) {
-                "ACHAARI10" -> sub * 0.10
-                "FESTIVE25" -> sub * 0.25
-                "NAMASTE50" -> if (sub >= 150.0) 50.0 else 0.0
-                else -> 0.0
-            }
+    fun updateAddress(id: Int, alias: String, name: String, phone: String, addressLine: String, pincode: String, isDefault: Boolean) {
+        viewModelScope.launch {
+            val email = _loggedInUser.value?.email
+            val updatedAddr = AddressEntity(
+                id = id,
+                alias = alias,
+                fullName = name,
+                phone = phone,
+                addressLine = addressLine,
+                pincode = pincode,
+                isDefault = isDefault,
+                userEmail = email
+            )
+            repository.updateAddress(updatedAddr)
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
-    val deliveryFee: StateFlow<Double> = combine(subtotal, _appliedCoupon) { sub, coupon ->
-        if (sub == 0.0 || sub >= 500.0 || coupon?.uppercase() == "FREEGHEE") 0.0 else 49.0 // Free delivery above 500 or with FREEGHEE coupon
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
-    val finalTotal: StateFlow<Double> = combine(subtotal, gstAmount, deliveryFee, couponDiscount) { sub, gst, deliv, disc ->
-        val sum = sub + gst + deliv - disc
-        if (sum < 0.0) 0.0 else sum
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
-
-    fun applyCoupon(code: String) {
-        _appliedCoupon.value = code
     }
 
-    fun removeCoupon() {
-        _appliedCoupon.value = null
+    fun deleteAddress(id: Int) {
+        viewModelScope.launch {
+            repository.deleteAddress(id)
+        }
     }
 
-    // --- WISHLIST / FAVORITES ---
-    val favorites: StateFlow<List<Product>> = repository.favoriteItems
-        .map { favItems ->
-            favItems.mapNotNull { favItem ->
-                ProductCatalog.getProductById(favItem.productId)
-            }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // --- ORDER HISTORY ---
-    val orders: StateFlow<List<OrderEntity>> = repository.orderHistory
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // --- AUTHENTICATION STATE ---
-    private val _loggedInUser = MutableStateFlow<UserEntity?>(null)
-    val loggedInUser = _loggedInUser.asStateFlow()
-
-    private val _loginEmail = MutableStateFlow("")
-    val loginEmail = _loginEmail.asStateFlow()
-
-    private val _loginPassword = MutableStateFlow("")
-    val loginPassword = _loginPassword.asStateFlow()
-
-    private val _loginError = MutableStateFlow<String?>(null)
-    val loginError = _loginError.asStateFlow()
-
-    private val _signupName = MutableStateFlow("")
-    val signupName = _signupName.asStateFlow()
-
-    private val _signupEmail = MutableStateFlow("")
-    val signupEmail = _signupEmail.asStateFlow()
-
-    private val _signupPhone = MutableStateFlow("")
-    val signupPhone = _signupPhone.asStateFlow()
-
-    private val _signupAddress = MutableStateFlow("")
-    val signupAddress = _signupAddress.asStateFlow()
-
-    private val _signupPassword = MutableStateFlow("")
-    val signupPassword = _signupPassword.asStateFlow()
-
-    private val _signupError = MutableStateFlow<String?>(null)
-    val signupError = _signupError.asStateFlow()
-
-    // --- CHECKOUT FORM STATE ---
-    private val _customerName = MutableStateFlow("")
-    val customerName = _customerName.asStateFlow()
-
-    private val _customerPhone = MutableStateFlow("")
-    val customerPhone = _customerPhone.asStateFlow()
-
-    private val _customerAddress = MutableStateFlow("")
-    val customerAddress = _customerAddress.asStateFlow()
-
-    private val _paymentMethod = MutableStateFlow("Cash on Delivery (COD)")
-    val paymentMethod = _paymentMethod.asStateFlow()
+    fun setDefaultAddress(id: Int) {
+        viewModelScope.launch {
+            repository.setDefaultAddress(id, _loggedInUser.value?.email)
+        }
+    }
 
     // --- DIALOGS, CONFIRMATION & ORDER SUCCESS STATES ---
     private val _lastPlacedOrderId = MutableStateFlow<String?>(null)
@@ -545,7 +678,12 @@ class AchaariViewModel(private val repository: AchaariRepository) : ViewModel() 
                 address = _customerAddress.value,
                 phone = _customerPhone.value,
                 paymentMethod = _paymentMethod.value,
-                userEmail = _loggedInUser.value?.email
+                userEmail = _loggedInUser.value?.email,
+                deliveryDate = _deliveryDate.value,
+                deliveryTimeSlot = _deliveryTimeSlot.value,
+                deliveryInstructions = _deliveryInstructions.value,
+                gstNumber = if (_isGstInvoiceEnabled.value) _gstNumber.value else "",
+                isExpress = _isExpress.value
             )
 
             repository.placeOrder(newOrder)
@@ -557,6 +695,9 @@ class AchaariViewModel(private val repository: AchaariRepository) : ViewModel() 
             _customerName.value = ""
             _customerPhone.value = ""
             _customerAddress.value = ""
+            _deliveryInstructions.value = ""
+            _gstNumber.value = ""
+            _isExpress.value = false
         }
     }
 
@@ -714,6 +855,35 @@ class AchaariViewModel(private val repository: AchaariRepository) : ViewModel() 
             _loggedInUser.value = updatedUser
             _customerAddress.value = newAddress
             onResult(true, "Address updated successfully!")
+        }
+    }
+
+    // --- FUTURE GATEWAY INTEGRATION PREPARATION (RAZORPAY / UPI DEEP-LINKING) ---
+    private val _isRazorpayLoading = MutableStateFlow(false)
+    val isRazorpayLoading = _isRazorpayLoading.asStateFlow()
+
+    fun initializeRazorpayPayment(
+        orderId: String,
+        amount: Double,
+        customerEmail: String,
+        customerContact: String,
+        onSuccess: (paymentId: String, signature: String) -> Unit,
+        onFailure: (errorCode: Int, description: String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isRazorpayLoading.value = true
+            // Ready for production Razorpay SDK:
+            // val checkout = Checkout()
+            // checkout.setKeyID("rzp_live_XXXXXXXXXXXXXX")
+            // val options = JSONObject()
+            // options.put("name", "Achaari Brothers")
+            // options.put("description", "Premium Indian Pickles & Ghee")
+            // options.put("order_id", orderId)
+            // options.put("amount", amount * 100) // in paise
+            // ...
+            delay(1000)
+            _isRazorpayLoading.value = false
+            onSuccess("pay_mock_" + UUID.randomUUID().toString().take(8), "sig_mock_" + UUID.randomUUID().toString().take(12))
         }
     }
 

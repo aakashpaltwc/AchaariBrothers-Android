@@ -60,6 +60,8 @@ import com.example.data.Product
 import com.example.data.ProductCatalog
 import com.example.ui.AchaariViewModel
 import com.example.ui.CartItemWithDetails
+import com.example.ui.screens.cart.*
+import com.example.ui.screens.product.*
 import kotlinx.coroutines.launch
 import com.example.ui.components.*
 import coil.compose.AsyncImage
