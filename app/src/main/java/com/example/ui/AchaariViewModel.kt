@@ -21,6 +21,225 @@ class AchaariViewModel(private val repository: AchaariRepository) : ViewModel() 
     private val _selectedProduct = MutableStateFlow<Product?>(null)
     val selectedProduct = _selectedProduct.asStateFlow()
 
+    // --- RECENTLY VIEWED PRODUCTS STATE ---
+    private val _recentlyViewed = MutableStateFlow<List<Product>>(
+        listOfNotNull(
+            ProductCatalog.getProductById("p_gaon_ghee"),
+            ProductCatalog.getProductById("p_jaggery_masala")
+        )
+    )
+    val recentlyViewed = _recentlyViewed.asStateFlow()
+
+    // --- DELIVERY AVAILABILITY STATE ---
+    private val _pincode = MutableStateFlow("")
+    val pincode = _pincode.asStateFlow()
+
+    private val _deliveryInfo = MutableStateFlow<DeliveryInfo?>(null)
+    val deliveryInfo = _deliveryInfo.asStateFlow()
+
+    private val _isCheckingDelivery = MutableStateFlow(false)
+    val isCheckingDelivery = _isCheckingDelivery.asStateFlow()
+
+    private val _deliveryError = MutableStateFlow<String?>(null)
+    val deliveryError = _deliveryError.asStateFlow()
+
+    // --- REUSABLE PRODUCT CUSTOMER REVIEWS STATE ---
+    private val _productReviews = MutableStateFlow<Map<String, List<CustomerReview>>>(emptyMap())
+    val productReviews = _productReviews.asStateFlow()
+
+    private val _isReviewSubmitting = MutableStateFlow(false)
+    val isReviewSubmitting = _isReviewSubmitting.asStateFlow()
+
+    init {
+        // Pre-populate reviews
+        val reviewsMap = mutableMapOf<String, List<CustomerReview>>()
+        
+        // p_mango
+        reviewsMap["p_mango"] = listOf(
+            CustomerReview(
+                id = "r_m1",
+                productId = "p_mango",
+                userName = "Aarav Sharma",
+                rating = 5,
+                title = "Absolute perfection! Tastes like Daadi's home recipe",
+                reviewText = "I have tried so many store-bought pickles but this one is completely different. The raw mangoes are chunks of joy and the cold-pressed mustard oil flavor with whole roasted fennel is out of this world. Highly, highly recommended!",
+                date = "June 28, 2026",
+                verifiedPurchase = true,
+                helpfulCount = 42,
+                imageUrls = listOf("https://images.unsplash.com/photo-1589135303604-b93b8c7a2849?auto=format&fit=crop&q=80&w=300")
+            ),
+            CustomerReview(
+                id = "r_m2",
+                productId = "p_mango",
+                userName = "Priya Patel",
+                rating = 5,
+                title = "Authentic sun-dried texture",
+                reviewText = "You can tell these were actually sun-dried and not made in some fast industrial dryer. The mango peel is perfectly soft yet chewy. Not overly salted, spices are perfectly balanced. Direct purchase from now on!",
+                date = "June 20, 2026",
+                verifiedPurchase = true,
+                helpfulCount = 18,
+                imageUrls = listOf("https://images.unsplash.com/photo-1596797038530-2c107229654b?auto=format&fit=crop&q=80&w=300")
+            ),
+            CustomerReview(
+                id = "r_m3",
+                productId = "p_mango",
+                userName = "Vikram Rathore",
+                rating = 4,
+                title = "Excellent flavor, a bit too spicy for kids",
+                reviewText = "The authenticity is top-notch. The oil and spices are extremely fresh. It's slightly on the fiery side, so my kids couldn't eat much of it, but for adults who love spicy pickles, this is pure heaven.",
+                date = "June 12, 2026",
+                verifiedPurchase = true,
+                helpfulCount = 8
+            ),
+            CustomerReview(
+                id = "r_m4",
+                productId = "p_mango",
+                userName = "Meera Nair",
+                rating = 5,
+                title = "Aromatic mustard oil delight",
+                reviewText = "Opening the jar fills the room with raw mustard oil aroma. It's tangy, sharp, and delicious with simple dal-chawal. Reminds me of summer vacations in UP.",
+                date = "May 25, 2026",
+                verifiedPurchase = true,
+                helpfulCount = 31,
+                imageUrls = listOf("https://images.unsplash.com/photo-1544816155-12df9643f363?auto=format&fit=crop&q=80&w=300")
+            ),
+            CustomerReview(
+                id = "r_m5",
+                productId = "p_mango",
+                userName = "Sanjay Dutt",
+                rating = 3,
+                title = "Decent but too much oil for my liking",
+                reviewText = "Flavor is very traditional but I found the oil level slightly high. Though I know mustard oil acts as a natural preservative, I prefer dry-style pickles. Still, quality of ingredients is premium.",
+                date = "May 10, 2026",
+                verifiedPurchase = false,
+                helpfulCount = 2
+            )
+        )
+
+        // p_gaon_ghee
+        reviewsMap["p_gaon_ghee"] = listOf(
+            CustomerReview(
+                id = "r_g1",
+                productId = "p_gaon_ghee",
+                userName = "Sunita Mishra",
+                rating = 5,
+                title = "Perfect graininess and firewood aroma!",
+                reviewText = "This Bilona Cow Ghee is incredible. It has that authentic granulated texture (danedar) and a subtle smoky aroma from wood-fire boiling. Eating it on piping hot rotis is pure bliss.",
+                date = "June 25, 2026",
+                verifiedPurchase = true,
+                helpfulCount = 56,
+                imageUrls = listOf("https://images.unsplash.com/photo-1589135303604-b93b8c7a2849?auto=format&fit=crop&q=80&w=300")
+            ),
+            CustomerReview(
+                id = "r_g2",
+                productId = "p_gaon_ghee",
+                userName = "Rajesh Kumar",
+                rating = 5,
+                title = "Pure aroma that fills the entire house",
+                reviewText = "When I heated a spoonful on top of my khichdi, the smell filled the entire house just like the ghee my grandmother used to make in Rajasthan. Highly pure quality.",
+                date = "June 18, 2026",
+                verifiedPurchase = true,
+                helpfulCount = 22
+            ),
+            CustomerReview(
+                id = "r_g3",
+                productId = "p_gaon_ghee",
+                userName = "Ananya Sen",
+                rating = 4,
+                title = "Very rich and golden",
+                reviewText = "Excellent quality ghee, clear yellow and beautiful grains. Minus one star only because shipping took 4 days, but the packaging was completely vacuum-sealed and safe.",
+                date = "June 05, 2026",
+                verifiedPurchase = true,
+                helpfulCount = 11
+            )
+        )
+
+        // p_jaggery_masala
+        reviewsMap["p_jaggery_masala"] = listOf(
+            CustomerReview(
+                id = "r_j1",
+                productId = "p_jaggery_masala",
+                userName = "Devendra Patil",
+                rating = 5,
+                title = "Best winter post-meal digestant",
+                reviewText = "The dry ginger and black pepper hit in this jaggery is super cleansing. It instantly cures sweet cravings and aids digestion perfectly. Love the soft texture.",
+                date = "June 22, 2026",
+                verifiedPurchase = true,
+                helpfulCount = 19
+            ),
+            CustomerReview(
+                id = "r_j2",
+                productId = "p_jaggery_masala",
+                userName = "Karan Johar",
+                rating = 4,
+                title = "Spicy yet sweet, very delicious",
+                reviewText = "The hint of fennel seeds is lovely. It has a beautiful warmth from ginger. Cuts down sugar cravings perfectly. Will buy again.",
+                date = "May 29, 2026",
+                verifiedPurchase = true,
+                helpfulCount = 7
+            )
+        )
+
+        _productReviews.value = reviewsMap
+    }
+
+    fun submitReview(
+        productId: String,
+        userName: String,
+        rating: Int,
+        title: String,
+        reviewText: String,
+        imageUrls: List<String> = emptyList()
+    ) {
+        viewModelScope.launch {
+            _isReviewSubmitting.value = true
+            kotlinx.coroutines.delay(1200) // Simulated network delay for premium feel
+            
+            val currentMap = _productReviews.value.toMutableMap()
+            val list = currentMap[productId]?.toMutableList() ?: mutableListOf()
+            
+            val newReview = CustomerReview(
+                id = "r_" + UUID.randomUUID().toString().take(6),
+                productId = productId,
+                userName = userName.ifBlank { "Verified Buyer" },
+                rating = rating,
+                title = title.ifBlank { "Authentic Flavor" },
+                reviewText = reviewText,
+                date = "Today",
+                verifiedPurchase = true,
+                imageUrls = imageUrls
+            )
+            
+            list.add(0, newReview) // Add to top
+            currentMap[productId] = list
+            _productReviews.value = currentMap
+            _isReviewSubmitting.value = false
+        }
+    }
+
+    fun toggleHelpful(productId: String, reviewId: String) {
+        val currentMap = _productReviews.value.toMutableMap()
+        val list = currentMap[productId]?.map { review ->
+            if (review.id == reviewId) {
+                if (review.isHelpfulClicked) {
+                    review.copy(
+                        helpfulCount = (review.helpfulCount - 1).coerceAtLeast(0),
+                        isHelpfulClicked = false
+                    )
+                } else {
+                    review.copy(
+                        helpfulCount = review.helpfulCount + 1,
+                        isHelpfulClicked = true
+                    )
+                }
+            } else {
+                review
+            }
+        } ?: emptyList()
+        currentMap[productId] = list
+        _productReviews.value = currentMap
+    }
+
     // --- CART ITEMS WITH DETAILS ---
     val cartWithDetails: StateFlow<List<CartItemWithDetails>> = repository.cartItems
         .map { cartItems ->
@@ -165,6 +384,92 @@ class AchaariViewModel(private val repository: AchaariRepository) : ViewModel() 
 
     fun selectProduct(product: Product?) {
         _selectedProduct.value = product
+        if (product != null) {
+            val currentList = _recentlyViewed.value.toMutableList()
+            currentList.removeAll { it.id == product.id }
+            currentList.add(0, product)
+            _recentlyViewed.value = currentList.take(10)
+        }
+    }
+
+    fun checkDeliveryAvailability(pincodeStr: String) {
+        val trimmed = pincodeStr.trim()
+        if (trimmed.length != 6 || !trimmed.all { it.isDigit() }) {
+            _deliveryError.value = "Please enter a valid 6-digit PIN code."
+            _deliveryInfo.value = null
+            return
+        }
+        
+        _pincode.value = trimmed
+        _deliveryError.value = null
+        _isCheckingDelivery.value = true
+        
+        viewModelScope.launch {
+            // Simulate API request delay
+            kotlinx.coroutines.delay(1000)
+            
+            val firstDigit = trimmed[0]
+            val firstTwoDigits = trimmed.take(2)
+            
+            val info = when {
+                trimmed == "999999" || firstTwoDigits == "99" -> {
+                    DeliveryInfo(
+                        pincode = trimmed,
+                        isAvailable = false,
+                        estimatedDays = 0,
+                        codAvailable = false,
+                        shippingCharge = 0.0,
+                        message = "We currently do not deliver to this location due to high logistics restrictions."
+                    )
+                }
+                firstTwoDigits in listOf("11", "40", "56", "70", "60", "38") -> {
+                    DeliveryInfo(
+                        pincode = trimmed,
+                        isAvailable = true,
+                        estimatedDays = 2,
+                        codAvailable = true,
+                        shippingCharge = 40.0,
+                        message = "Super-fast Metro Air Express Delivery"
+                    )
+                }
+                firstTwoDigits in listOf("79", "19") -> {
+                    DeliveryInfo(
+                        pincode = trimmed,
+                        isAvailable = true,
+                        estimatedDays = 7,
+                        codAvailable = false,
+                        shippingCharge = 90.0,
+                        message = "Prepaid-only due to remote/high-terrain logistics"
+                    )
+                }
+                else -> {
+                    val days = when (firstDigit) {
+                        '1', '2' -> 3
+                        '3', '4' -> 4
+                        '5', '6' -> 5
+                        else -> 6
+                    }
+                    DeliveryInfo(
+                        pincode = trimmed,
+                        isAvailable = true,
+                        estimatedDays = days,
+                        codAvailable = true,
+                        shippingCharge = 60.0,
+                        message = "Standard Surface Delivery"
+                    )
+                }
+            }
+            
+            _deliveryInfo.value = info
+            _isCheckingDelivery.value = false
+        }
+    }
+
+    fun clearDeliveryInfo() {
+        _pincode.value = ""
+        _deliveryInfo.value = null
+        _deliveryError.value = null
+        _isCheckingDelivery.value = false
     }
 
     fun addToCart(product: Product, quantity: Int, weightOption: String) {

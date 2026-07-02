@@ -315,3 +315,29 @@ object ProductCatalog {
         return products.find { it.id == id }
     }
 }
+
+data class CustomerReview(
+    val id: String,
+    val productId: String,
+    val userName: String,
+    val rating: Int,
+    val title: String,
+    val reviewText: String,
+    val date: String,
+    val verifiedPurchase: Boolean = true,
+    val imageUrls: List<String> = emptyList(),
+    val helpfulCount: Int = 0,
+    val isHelpfulClicked: Boolean = false
+)
+
+data class DeliveryInfo(
+    val pincode: String,
+    val isAvailable: Boolean,
+    val estimatedDays: Int,
+    val codAvailable: Boolean,
+    val shippingCharge: Double,
+    val freeShippingThreshold: Double = 500.0,
+    val message: String? = null
+)
+
+
